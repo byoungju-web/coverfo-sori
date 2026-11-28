@@ -189,6 +189,7 @@ class BriefBootReceiver : BroadcastReceiver() {
         if (a == Intent.ACTION_BOOT_COMPLETED || a == Intent.ACTION_MY_PACKAGE_REPLACED) {
             BriefAlarm.schedule(context.applicationContext, 0)
             RemindAlarm.schedule(context.applicationContext)   /* v7 ⏰ 알림도 다시 건다 */
+            DayAlarm.schedule(context.applicationContext)   /* v46 ⏱ 하루 시간표 알림도 */
         }
     }
 }

@@ -894,6 +894,17 @@ class MainActivity : Activity() {
             return "ok"
         }
 
+        /* v46 ⏱ 하루 시간표 알림: 화면(coverfo.com 홈 · /day/)이 알림 목록을 통째로 보낸다 → 이 폰에 알람을 건다 (앱이 꺼져 있어도 울림).
+           ask=true 는 사람이 단추를 눌렀을 때 → 알림 권한이 없으면 한 번 묻는다 */
+        @JavascriptInterface
+        fun dayAlarms(json: String, ask: Boolean): String {
+            DayAlarm.set(this@MainActivity, json)
+            if (ask && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_BRIEF) }
+            }
+            return "ok"
+        }
+
         /* v7 세계 어디서나: 화면의 '지금 있는 나라'·'화면 언어'를 소리를 시작할 때 서버에 같이 보낸다 (웹 소리와 같게) */
         @JavascriptInterface
         fun setCtx(json: String) {
