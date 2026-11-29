@@ -109,6 +109,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="coverfosori" android:host="login" />
             </intent-filter>
+            <!-- v47 🎙 크롬(웹)에서 🎙 를 누르면 coverfosori://mic → 이 앱이 열려 홈 🎙 로 듣기 (앱은 틱 소리를 0으로 만듦) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="coverfosori" android:host="mic" />
+            </intent-filter>
             <!-- v8 🗣️ 바로가기: 앱 아이콘을 길게 누르면 '소리와 대화' (바탕화면에 끌어다 놓을 수 있음) → 열리면 바로 대화 시작 -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>

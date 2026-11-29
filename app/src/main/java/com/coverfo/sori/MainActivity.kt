@@ -236,7 +236,7 @@ class MainActivity : Activity() {
 
         takeLogin(intent)
         askPerm(intent)
-        val start = intent?.dataString?.takeIf { it.startsWith("https://coverfo.com") } ?: HOME
+        val start = if (isMic(intent)) HOME + "?sori=mic" else intent?.dataString?.takeIf { it.startsWith("https://coverfo.com") } ?: HOME   /* v47 크롬에서 온 🎙 */
         web.loadUrl(start)
     }
 
@@ -633,6 +633,9 @@ class MainActivity : Activity() {
         if (System.currentTimeMillis() - travelAt < 20_000L) showTravelBubble()
     }
 
+    /* v47 🎙 coverfosori://mic — 크롬(웹) coverfo 에서 🎙 를 누르면 이 앱이 열려 홈 🎙 로 듣기 (틱 소리 없이) */
+    private fun isMic(i: Intent?): Boolean { val d = i?.data ?: return false; return d.scheme == "coverfosori" && d.host == "mic" }
+
     /* coverfosori://login?at=…&rt=… (또는 ?code=…) → 화면(웹)에 로그인 값 전달 */
     private fun takeLogin(i: Intent?): Boolean {
         val d = i?.data ?: return false
@@ -658,7 +661,7 @@ class MainActivity : Activity() {
         /* v33 Hotels.com 화면에서 아이콘을 누르면 coverfo 로 돌아와 소리 대화 창 */
         if (intent.getBooleanExtra("openChat", false)) js("window.cfLiveOpen?window.cfLiveOpen():(location.href='https://coverfo.com/?sori=talk')")
         /* v34 여행 화면 위 소리 아이콘을 누르면: coverfo 홈에서 🎙 바로 듣기 */
-        if (intent.dataString?.startsWith("https://coverfo.com/?sori=mic") == true) {
+        if (intent.dataString?.startsWith("https://coverfo.com/?sori=mic") == true || isMic(intent)) {   /* v47 크롬에서 온 🎙 도 같은 길 */
             js("(function(){var b=/coverfo\\.com${'$'}/.test(location.hostname)&&document.querySelector('button[data-cf-mic]');if(b){b.click();}else{location.href='https://coverfo.com/?sori=mic';}})()")
             return
         }
