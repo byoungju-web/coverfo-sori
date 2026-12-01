@@ -53,6 +53,7 @@ class MainActivity : Activity() {
         private const val REQ_BRIEF = 15
         private const val REQ_PHONE = 16
         private const val REQ_LOC = 17   /* v22 📍 내 위치 (근처 주유소·주차장) */
+        private const val REQ_MIC2 = 18  /* v48 🎙 크롬에서 온 🎙 를 앱이 직접 듣기 */
         private const val HOME = "https://coverfo.com/"
         /* Google 로그인이 끝나면 돌아올 coverfo 페이지 → 거기서 coverfosori://login 으로 앱에 넘겨줌 (Supabase Redirect URLs 에 등록 필요) */
         private const val APP_LOGIN = "https://coverfo.com/app-login.html"
@@ -116,6 +117,10 @@ class MainActivity : Activity() {
     private var pendingGeo: Pair<String, GeolocationPermissions.Callback>? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingLogin: String? = null       // 화면을 다 불러온 뒤 넣을 로그인 값(JSON)
+    /* v48 🎙 크롬에서 온 🎙 (coverfosori://mic2): 앱이 직접 한 번 듣기 */
+    private var micOnce: MicOnce? = null
+    private var pendingMic2 = false                // 화면을 다 불러온 뒤 듣기 시작
+    private var pendingMicText: String? = null     // 홈 화면을 다시 불러온 뒤 넘길 들은 말
     private var kakaoKey = ""
     private var pendingWake: Pair<String, String>? = null   // 마이크 권한을 받은 뒤 켤 이름 대기 (이름, 로그인 키)
 
@@ -189,6 +194,11 @@ class MainActivity : Activity() {
                     /* 로그인 스크립트(supabase)가 준비될 시간을 조금 준다 */
                     web.postDelayed({ js("window.cfAppSession&&window.cfAppSession($p)") }, 1200)
                 }
+                /* v48 🎙 크롬에서 온 🎙: 홈이 뜨면 듣기 시작 · 들은 말이 기다리고 있으면 넘기기 */
+                if (onCoverfo()) {
+                    if (pendingMic2) { pendingMic2 = false; web.postDelayed({ startMic2() }, 700) }
+                    pendingMicText?.let { t -> pendingMicText = null; web.postDelayed({ micText(t, false) }, 1500) }
+                }
             }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -236,7 +246,8 @@ class MainActivity : Activity() {
 
         takeLogin(intent)
         askPerm(intent)
-        val start = if (isMic(intent)) HOME + "?sori=mic" else intent?.dataString?.takeIf { it.startsWith("https://coverfo.com") } ?: HOME   /* v47 크롬에서 온 🎙 */
+        pendingMic2 = isMic2(intent)   /* v48 */
+        val start = if (isMic(intent)) HOME + "?sori=mic" else if (pendingMic2) HOME else intent?.dataString?.takeIf { it.startsWith("https://coverfo.com") } ?: HOME   /* v47 크롬에서 온 🎙 */
         web.loadUrl(start)
     }
 
@@ -566,6 +577,10 @@ class MainActivity : Activity() {
             pendingGeo = null
             return
         }
+        if (requestCode == REQ_MIC2) {   /* v48 🎙 */
+            if (ok) startMic2() else micState("error", "마이크 사용을 허용해야 들을 수 있어요 · 설정 → 애플리케이션 → coverfo 소리 → 권한")
+            return
+        }
         if (requestCode == REQ_PHONE) {
             val what = if (permissions.firstOrNull() == Manifest.permission.CALL_PHONE) "전화" else "연락처"
             SoriService.instance?.relayLog(if (ok) "✅ $what 권한을 허용했어요 · 다시 말씀해 주세요" else "⚠️ $what 권한을 허용하지 않았어요")
@@ -627,14 +642,50 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         resumed = false
+        micOnce?.cancel(); micOnce = null   /* v48 🎙 화면을 떠나면 그만 듣기 */
         /* 다른 앱으로 넘어가면(대화 중일 때) 다른 앱 위에 🗣️ 아이콘 */
         SoriService.instance?.showBubble()
         /* v34 coverfo 가 방금(20초 안) 여행 화면(익스피디아 등)을 열어 넘어간 거면 소리 대화가 꺼져 있어도 아이콘 */
         if (System.currentTimeMillis() - travelAt < 20_000L) showTravelBubble()
     }
 
-    /* v47 🎙 coverfosori://mic — 크롬(웹) coverfo 에서 🎙 를 누르면 이 앱이 열려 홈 🎙 로 듣기 (틱 소리 없이) */
+    /* v47 🎙 coverfosori://mic — 크롬(웹) coverfo 에서 🎙 를 누르면 이 앱이 열려 홈 🎙 로 듣기 (틱 소리 없이) · v48 부터 웹은 mic2 를 씀 (예전 웹 주소를 위해 남겨 둠) */
     private fun isMic(i: Intent?): Boolean { val d = i?.data ?: return false; return d.scheme == "coverfosori" && d.host == "mic" }
+    /* v48 🎙 coverfosori://mic2 — 웹 음성 인식을 거치지 않고 이 앱이 폰 음성 인식으로 직접 한 번 듣는다 (MicOnce)
+       → "마이크 사용을 허용해 주세요" 창이 뜨지 않음 · 들은 말은 화면의 window.cfMicText 로 넘겨 홈 🎙 와 같이 실행 */
+    private fun isMic2(i: Intent?): Boolean { val d = i?.data ?: return false; return d.scheme == "coverfosori" && d.host == "mic2" }
+
+    private fun startMic2() {
+        runOnUiThread {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC2)   /* 처음 한 번만 (허용하면 안드로이드가 기억) */
+                return@runOnUiThread
+            }
+            micOnce?.cancel()
+            val lang = GoogleStt.langTag(java.util.Locale.getDefault().language)
+            micOnce = MicOnce(this, lang, object : MicOnce.Cb {
+                override fun onState(state: String, msg: String) { micState(state, msg) }
+                override fun onText(text: String) { micOnce = null; micText(text, true) }
+            })
+            micOnce?.start()
+        }
+    }
+
+    private fun micState(state: String, msg: String) {
+        if (state == "error") micOnce = null
+        js("window.cfMicState&&window.cfMicState(" + JSONObject.quote(state) + "," + JSONObject.quote(msg) + ")")
+    }
+
+    /** 들은 말을 화면에 넘긴다. 지금 화면이 홈이 아니면(받을 곳이 없으면) 홈을 다시 불러온 뒤 한 번 더 */
+    private fun micText(text: String, retry: Boolean) {
+        runOnUiThread {
+            try {
+                web.evaluateJavascript("(function(t){return window.cfMicText&&window.cfMicText(t)?'ok':'no'})(" + JSONObject.quote(text) + ")") { r ->
+                    if (retry && r?.contains("ok") != true) { pendingMicText = text; web.loadUrl(HOME) }
+                }
+            } catch (e: Exception) { }
+        }
+    }
 
     /* coverfosori://login?at=…&rt=… (또는 ?code=…) → 화면(웹)에 로그인 값 전달 */
     private fun takeLogin(i: Intent?): Boolean {
@@ -653,6 +704,11 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (askPerm(intent)) return
+        /* v48 🎙 크롬에서 온 🎙 (mic2): 홈이 떠 있으면 바로 듣고, 아니면 홈을 불러온 뒤 듣기 */
+        if (isMic2(intent)) {
+            if (onCoverfo()) startMic2() else { pendingMic2 = true; web.loadUrl(HOME) }
+            return
+        }
         if (takeLogin(intent)) {
             /* 앱이 이미 열려 있으면 바로 넣는다 */
             pendingLogin?.let { p -> pendingLogin = null; js("window.cfAppSession&&window.cfAppSession($p)") }
