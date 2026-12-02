@@ -37,6 +37,19 @@ jobs:
         env:
           SORI_KS_PASS: ${{ secrets.SORI_KS_PASS }}
         run: gradle assembleFullRelease bundleStoreRelease --no-daemon --stacktrace
+      # v49 구글 플레이 16KB 메모리 페이지 검사 — 플레이판(AAB) 안의 기기용 파일(.so)이 16KB(0x4000) 정렬인지 결과만 남김 (빌드는 멈추지 않음)
+      - name: Check 16KB alignment (store AAB)
+        continue-on-error: true
+        run: |
+          rm -rf aab16 && mkdir aab16 && cd aab16 && unzip -q ../app/build/outputs/bundle/storeRelease/app-store-release.aab
+          bad=0; n=0
+          for f in $(find . -name "*.so" -path "*arm64-v8a*"); do
+            n=$((n+1))
+            al=$(readelf -lW "$f" | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')
+            ok=1; for a in $al; do if (( a < 16384 )); then ok=0; fi; done
+            if [ "$ok" = 1 ] && [ -n "$al" ]; then echo "✅ $f : $al"; else echo "❌ $f : $al"; bad=$((bad+1)); fi
+          done
+          echo "16KB 검사: arm64 .so $n 개 중 맞지 않음 $bad 개" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Publish to Releases
         env:
           GH_TOKEN: ${{ github.token }}
