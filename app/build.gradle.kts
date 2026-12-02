@@ -73,8 +73,9 @@ dependencies {
     implementation("com.kakao.sdk:v2-navi:2.20.6")          // 카카오내비 바로 안내 (카카오 공식 Android SDK · Kotlin 2.0 과 맞는 버전)
     implementation("androidx.browser:browser:1.8.0")         // Google 로그인을 크롬 창(Custom Tab)에서
     /* ① 이름 부르기: 폰 안에서만 도는 음성 인식 Vosk (Apache 2.0) — 공식 예제(vosk-android-demo)와 같은 버전 */
-    implementation("net.java.dev.jna:jna:5.18.1@aar")
-    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    /* v49 APK판(full)만 — 구글 플레이판(store)은 '이름 부르면 시작'을 빼서 이 엔진을 넣지 않는다 (src/store/.../WakeWord.kt 는 빈 껍데기) */
+    "fullImplementation"("net.java.dev.jna:jna:5.18.1@aar")
+    "fullImplementation"("com.alphacephei:vosk-android:0.3.75@aar")
     /* v26 🎙 WebRTC (coverfo 웹과 같은 연결 · 브라우저와 같은 마이크 처리) — Google WebRTC 를 그대로 묶어 배포하는 Stream 판 (Apache 2.0 · 패키지 org.webrtc) */
     implementation("io.getstream:stream-webrtc-android:1.3.9")
 }

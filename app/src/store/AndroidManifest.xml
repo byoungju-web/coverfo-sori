@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v49 구글 플레이판(store)만: 민감한 권한을 뺀다 (APK판 full 은 그대로).
+     · 연락처 전체 읽기(READ_CONTACTS) 대신 연락처 선택기로 고른 사람만 이 폰에 저장 (PhoneActs)
+     · 바로 걸기(CALL_PHONE) 대신 번호를 채운 키패드(다이얼 화면)만 열고 통화 단추는 이용자가 누른다 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.READ_CONTACTS" tools:node="remove" />
+    <uses-permission android:name="android.permission.CALL_PHONE" tools:node="remove" />
+</manifest>

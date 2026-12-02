@@ -724,6 +724,8 @@ class SoriService : Service(), WakeListener.Callback {
             if (!PhoneActs.canContacts(this)) { askPerm(Manifest.permission.READ_CONTACTS); out(needPerm("contacts")); return }
             val r = PhoneActs.find(this, q)
             if (r.isNotEmpty()) people = r
+            /* v49 플레이판: 아직 저장한 사람이 아니면 연락처 선택기로 고르게 한다 */
+            if (r.isEmpty() && BuildConfig.STORE && q.isNotEmpty()) { askPick(q); out(pickNote(q)); relayLog("📇 '" + PhoneActs.cleanName(q) + "' 고르기"); return }
             out(JSONObject().put("ok", true).put("matches", JSONArray().also { arr -> r.forEach { arr.put(JSONObject().put("name", it.name).put("last4", PhoneActs.last4(it.number))) } })
                 .put("note", if (r.isEmpty()) "No contact found with that name." else if (r.size > 1) "Several people match. Ask which one (name and last 4 digits)." else "One person found."))
             relayLog("🔎 연락처: '" + q + "' " + r.size + "명")
@@ -741,6 +743,7 @@ class SoriService : Service(), WakeListener.Callback {
             var c = people.filter { it.name == to || it.name.contains(to) || (to.isNotEmpty() && to.contains(it.name)) }
             if (c.isEmpty()) c = PhoneActs.find(this, to).also { if (it.isNotEmpty()) people = it }
             if (t4.length == 4) c = c.filter { it.number.endsWith(t4) }.ifEmpty { c }
+            if (c.isEmpty() && BuildConfig.STORE) { askPick(to); out(pickNote(to)); relayLog("📇 '" + PhoneActs.cleanName(to) + "' 고르기"); return }   /* v49 플레이판 */
             if (c.isEmpty()) { out(JSONObject().put("ok", false).put("note", "No contact found for '" + to + "'. If it is a shop or restaurant (e.g. the place open in KakaoMap), call place_action with action call to get its number, then call this tool again with that number as to and the name as label. Otherwise ask for the exact name as saved in the phone, or a phone number (it does not need to be saved).")); return }
             val exact = c.filter { it.name == to }
             if (c.size > 1 && exact.size != 1) {
@@ -771,7 +774,7 @@ class SoriService : Service(), WakeListener.Callback {
             val q = if (isCall) p.name + "님께 전화할까요?" else p.name + "님께 '" + text + "'라고 문자 보낼까요?"
             emit(JSONObject().put("type", "sori.confirm").put("kind", if (isCall) "call" else "sms").put("text", q).toString())
             /* 전화 권한이 아직 없으면 묻는 동안 같이 허용 창을 띄운다 (없으면 키패드에 번호만 채워서 연다) */
-            if (isCall && !PhoneActs.canCall(this)) askPerm(Manifest.permission.CALL_PHONE)
+            if (isCall && !BuildConfig.STORE && !PhoneActs.canCall(this)) askPerm(Manifest.permission.CALL_PHONE)   /* v49 플레이판은 늘 키패드로 (전화 권한 없음) */
             out(JSONObject().put("ok", false).put("need_confirm", true).put("ask", q).put("last4", PhoneActs.last4(p.number))
                 .put("note", "Ask the user exactly this in one short sentence and wait. Only after they agree, call this tool again with confirmed true."))
             return
@@ -796,6 +799,27 @@ class SoriService : Service(), WakeListener.Callback {
 
     private fun needPerm(what: String) = JSONObject().put("ok", false).put("need_permission", what)
         .put("note", "The phone is asking the user to allow " + (if (what == "call") "phone calls" else "contacts") + " for coverfo 소리. Tell them to press 허용 on the screen, then ask again.")
+
+    /* v49 플레이판: 연락처 선택기 열기 (화면 MainActivity 가 연다) · 고르면 contactPicked 로 알려 준다 */
+    private fun askPick(name: String) {
+        try {
+            startActivity(Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("pickContact", PhoneActs.cleanName(name)))
+        } catch (e: Exception) { }
+    }
+
+    private fun pickNote(name: String) = JSONObject().put("ok", false).put("pick_contact", PhoneActs.cleanName(name))
+        .put("note", "'" + PhoneActs.cleanName(name) + "' is not saved in coverfo 소리 yet. The phone just opened the contact picker. Tell the user in one short sentence to choose that person on the screen. You will get a message when it is saved; then do what they asked.")
+
+    /** v49 플레이판: 연락처 선택기에서 고른 사람을 저장했을 때 (MainActivity 가 부름) */
+    fun contactPicked(alias: String, name: String) {
+        relayLog("📇 '" + alias + "' = " + name + " 님으로 저장했어요")
+        if (!running) return
+        val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", "(연락처에서 고른 " + name + " 님을 '" + alias + "'(으)로 저장했어요. 아까 하려던 전화나 문자를 이어서 해 주세요.)"))
+        sendRaw(JSONObject().put("type", "conversation.item.create").put("item", JSONObject().put("type", "message").put("role", "user").put("content", content)).toString())
+        sendRaw("{\"type\":\"response.create\"}")
+    }
 
     /* 권한은 화면(MainActivity)에서만 물을 수 있다 → coverfo 를 앞으로 가져와 묻는다 */
     private fun askPerm(perm: String) {
@@ -1285,13 +1309,14 @@ class SoriService : Service(), WakeListener.Callback {
     val hasBubble: Boolean get() = bubble != null
     fun showBubble(force: Boolean = false) {
         main.post {
-            if ((!running && !keepIcon) || bubble != null || !Settings.canDrawOverlays(this)) return@post
+            if ((!running && !keepIcon) || bubble != null || !Bubble.allowed(this)) return@post   /* v49 플레이판은 이용자가 켠 경우만 */
             if (!force && System.currentTimeMillis() - cmdAt > 20_000L) return@post
             MainActivity.current?.hideTravelBubble()   /* v39 아이콘은 하나만 */
             /* v15: 대화 중이면 누르면 대화 화면, 대기 모양이면 누르면 바로 다시 대화 */
             /* v37 폰 받아쓰기 대화 중에는 누르면 그 자리에서: 소리가 말하는 중이면 멈추고 바로 듣기 (coverfo 로 가지 않음) */
             /* v45 소리 아이콘을 누르면: 소리가 말하는(대답을 만드는) 중이면 멈추고, 아니면 소리를 끈다 · 꺼져 있으면 다시 대화 */
-            bubble = Bubble(this) { if (running) { if (playing || responding) bubbleTalk() else shutdown("대화를 마쳤어요", null, false) } else talkFront() }.also {
+            /* v49 ✕ 로 끌어 끄면: 아이콘을 없애고 대화 중이면 대화도 끝냄 (마이크 · 알림도 같이 꺼짐) */
+            bubble = Bubble(this, onClose = { bubble = null; keepIcon = false; if (running) shutdown("대화를 마쳤어요", null, false) }) { if (running) { if (playing || responding) bubbleTalk() else shutdown("대화를 마쳤어요", null, false) } else talkFront() }.also {
                 it.show()
                 if (running) it.speaking(playing) else it.standby(true)
             }

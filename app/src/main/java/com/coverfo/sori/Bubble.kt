@@ -8,8 +8,10 @@ import android.graphics.drawable.GradientDrawable
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -23,8 +25,18 @@ import kotlin.math.abs
  * · v8: 작게 (60dp → 44dp) — '소리야' 로 대화가 시작될 때도 뜬다.
  * · v23: coverfo 소리 화면에서 고른 큐브(8색)면 큐브 그림으로 — 듣는 중 = 듣기 · 말하는 중 = 말하기 · 대화가 끝난 대기 = 대기 표정
  *        (고른 색은 웹이 CoverfoApp.setChar 로 알려 준다 · prefs "chr" 0~8 · 0 이면 예전 보라 🗣️)
+ * · v49 끌고 있으면 화면 아래에 ✕ 가 나오고, 거기에 놓으면 아이콘이 꺼진다(onClose) · 놓으면 가까운 옆 가장자리에 붙는다.
+ *        구글 플레이판(store)은 이용자가 소리 화면에서 '다른 앱 위 아이콘'을 켰을 때만 뜬다 (allowed).
  */
-class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
+class Bubble(private val ctx: Context, private val onClose: (() -> Unit)? = null, private val onTap: () -> Unit) {
+
+    companion object {
+        /** 아이콘을 띄워도 되는가: '다른 앱 위에 표시' 권한 + (플레이판이면) 이용자가 켠 경우만 */
+        fun allowed(ctx: Context): Boolean {
+            if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(ctx)) return false
+            return !BuildConfig.STORE || ctx.getSharedPreferences("sori", Context.MODE_PRIVATE).getBoolean("bubbleOn", false)
+        }
+    }
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val main = Handler(Looper.getMainLooper())
@@ -96,6 +108,42 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
     }
     private var shown = false
 
+    /* v49 ✕ (끌어다 놓으면 끄기) */
+    private val dp = ctx.resources.displayMetrics.density
+    private val xSize = (56 * dp).toInt()
+    private var xShown = false
+    private val xView = TextView(ctx).apply {
+        gravity = Gravity.CENTER
+        text = "✕"
+        textSize = 22f
+        setTextColor(Color.WHITE)
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#CC1F1B2E")); setStroke((2 * dp).toInt(), Color.WHITE) }
+    }
+    private val xLp = WindowManager.LayoutParams(
+        xSize, xSize,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        y = (72 * dp).toInt()
+    }
+    private fun showX(on: Boolean) {
+        if (onClose == null || on == xShown) return
+        try { if (on) wm.addView(xView, xLp) else wm.removeView(xView); xShown = on } catch (x: Exception) { }
+    }
+    /** 아이콘 가운데가 ✕ 가까이 있나 */
+    private fun nearX(): Boolean {
+        val m = ctx.resources.displayMetrics
+        val cx = lp.x + size / 2f
+        val cy = lp.y + size / 2f
+        val tx = m.widthPixels / 2f
+        val ty = m.heightPixels - xLp.y - xSize / 2f
+        val dx = cx - tx
+        val dy = cy - ty
+        return dx * dx + dy * dy < (90 * dp) * (90 * dp)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     fun show() {
         if (shown) return
@@ -113,16 +161,28 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - sx
                     val dy = e.rawY - sy
-                    if (!moved && abs(dx) + abs(dy) > 12) moved = true
+                    if (!moved && abs(dx) + abs(dy) > 12) { moved = true; showX(true) }
                     if (moved) {
                         lp.x = ox + dx.toInt()
                         lp.y = oy + dy.toInt()
                         try { wm.updateViewLayout(view, lp) } catch (x: Exception) { }
+                        if (xShown) { val near = nearX(); xView.scaleX = if (near) 1.25f else 1f; xView.scaleY = xView.scaleX }
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (moved) prefs.edit().putInt("bx", lp.x).putInt("by", lp.y).apply() else onTap()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val closeIt = moved && xShown && nearX()
+                    showX(false)
+                    if (closeIt) {
+                        hide()
+                        onClose?.invoke()
+                    } else if (moved) {
+                        /* 가까운 옆 가장자리에 붙이기 */
+                        val w = ctx.resources.displayMetrics.widthPixels
+                        lp.x = if (lp.x + size / 2 < w / 2) 0 else w - size
+                        try { wm.updateViewLayout(view, lp) } catch (x: Exception) { }
+                        prefs.edit().putInt("bx", lp.x).putInt("by", lp.y).apply()
+                    } else if (e.action == MotionEvent.ACTION_UP) onTap()
                     true
                 }
                 else -> false
@@ -137,6 +197,7 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
     }
 
     fun hide() {
+        showX(false)
         if (!shown) return
         main.post { anim?.cancel(); anim = null }
         try { wm.removeView(view) } catch (x: Exception) { }

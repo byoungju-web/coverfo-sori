@@ -54,6 +54,7 @@ class MainActivity : Activity() {
         private const val REQ_PHONE = 16
         private const val REQ_LOC = 17   /* v22 📍 내 위치 (근처 주유소·주차장) */
         private const val REQ_MIC2 = 18  /* v48 🎙 크롬에서 온 🎙 를 앱이 직접 듣기 */
+        private const val REQ_PICK = 19  /* v49 플레이판 📇 연락처 선택기로 한 사람 고르기 */
         private const val HOME = "https://coverfo.com/"
         /* Google 로그인이 끝나면 돌아올 coverfo 페이지 → 거기서 coverfosori://login 으로 앱에 넘겨줌 (Supabase Redirect URLs 에 등록 필요) */
         private const val APP_LOGIN = "https://coverfo.com/app-login.html"
@@ -80,8 +81,8 @@ class MainActivity : Activity() {
             try {
                 /* v39 아이콘은 하나만: 대화 아이콘이 떠 있으면 여행 아이콘은 띄우지 않음 */
                 if (tBubble != null || SoriService.instance?.running == true || SoriService.instance?.hasBubble == true) return@runOnUiThread
-                if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) return@runOnUiThread
-                tBubble = Bubble(applicationContext) { travelTap() }.also { it.show(); it.standby(false) }
+                if (!Bubble.allowed(this)) return@runOnUiThread   /* v49 플레이판은 이용자가 켠 경우만 */
+                tBubble = Bubble(applicationContext, onClose = { tBubble = null; travelAt = 0L }) { travelTap() }.also { it.show(); it.standby(false) }
             } catch (e: Exception) { tBubble = null }
         }
     }
@@ -375,7 +376,8 @@ class MainActivity : Activity() {
                 return
             }
         }
-        if (!Settings.canDrawOverlays(this)) {
+        /* v49 플레이판: '다른 앱 위 아이콘'은 이용자가 소리 화면에서 켜는 선택 기능 — 대화를 시작할 때 묻지 않는다 */
+        if (!BuildConfig.STORE && !Settings.canDrawOverlays(this)) {
             val p = getSharedPreferences("sori", MODE_PRIVATE)
             if (!p.getBoolean("overlayLater", false)) {
                 AlertDialog.Builder(this)
@@ -561,6 +563,9 @@ class MainActivity : Activity() {
 
     /* v20 📞 소리가 연락처·전화 권한이 필요할 때 화면에서 묻는다 (SoriService.askPerm → askPerm 꼬리표) */
     private fun askPerm(i: Intent?): Boolean {
+        /* v49 플레이판: 소리가 아직 저장하지 않은 사람을 찾으면 연락처 선택기를 연다 */
+        val pick = i?.getStringExtra("pickContact")
+        if (pick != null) { i?.removeExtra("pickContact"); pickContact(pick); return true }
         val p = i?.getStringExtra("askPerm") ?: return false
         i.removeExtra("askPerm")
         if (p != Manifest.permission.READ_CONTACTS && p != Manifest.permission.CALL_PHONE) return true
@@ -609,9 +614,48 @@ class MainActivity : Activity() {
         }
     }
 
+    /* ── v49 플레이판 📇 연락처 선택기 (READ_CONTACTS 없이 고른 한 사람만 읽음) ── */
+    private var pickAlias = ""
+    fun pickContact(alias: String) {
+        runOnUiThread {
+            pickAlias = alias
+            try {
+                startActivityForResult(Intent(Intent.ACTION_PICK, android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI), REQ_PICK)
+            } catch (e: Exception) {
+                SoriService.instance?.relayLog("⚠️ 연락처 고르는 화면을 열지 못했어요")
+            }
+        }
+    }
+    private fun onPicked(data: Intent?) {
+        val alias = pickAlias
+        pickAlias = ""
+        val uri = data?.data ?: return
+        try {
+            val cols = arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
+            contentResolver.query(uri, cols, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val name = c.getString(0) ?: ""
+                    val num = c.getString(1) ?: ""
+                    if (PhoneActs.digits(num).length >= 3) {
+                        PhoneActs.favAdd(this, alias.ifEmpty { name }, name, num)
+                        val a = PhoneActs.cleanName(alias.ifEmpty { name })
+                        SoriService.instance?.contactPicked(a, name) ?: android.widget.Toast.makeText(this, "'$a' = $name 님으로 저장했어요", android.widget.Toast.LENGTH_SHORT).show()
+                        emit(JSONObject().put("type", "sori.fav").put("list", PhoneActs.favList(this)).toString())
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            SoriService.instance?.relayLog("⚠️ 고른 연락처를 읽지 못했어요")
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK) {
+            if (resultCode == RESULT_OK) { onPicked(data) } else { pickAlias = "" }
+            return
+        }
         if (requestCode == REQ_FILE) {
             fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
             fileCallback = null
@@ -978,6 +1022,35 @@ class MainActivity : Activity() {
             if (j.has("navi")) e.putString("ctxNavi", j.optString("navi").replace(Regex("[\\u0000-\\u001f]"), " ").trim().take(60)).putLong("ctxNaviAt", System.currentTimeMillis())
             e.apply()
         }
+
+        /* ── v49 플레이판: '다른 앱 위 🗣️ 아이콘' 켜기·끄기 (선택 기능) · {"store":true,"on":true,"perm":true} ── */
+        @JavascriptInterface
+        fun overlayState(): String {
+            val perm = Settings.canDrawOverlays(this@MainActivity)
+            val want = getSharedPreferences("sori", MODE_PRIVATE).getBoolean("bubbleOn", false)
+            return JSONObject().put("store", BuildConfig.STORE).put("perm", perm).put("on", if (BuildConfig.STORE) want && perm else perm).toString()
+        }
+
+        @JavascriptInterface
+        fun overlaySet(on: Boolean) {
+            getSharedPreferences("sori", MODE_PRIVATE).edit().putBoolean("bubbleOn", on).apply()
+            runOnUiThread {
+                if (on && !Settings.canDrawOverlays(this@MainActivity)) {
+                    try { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } catch (e: Exception) { }
+                }
+                if (!on) { SoriService.instance?.hideBubble(); hideTravelBubble() }
+            }
+        }
+
+        /* ── v49 플레이판: 소리가 전화·문자할 사람 (연락처 선택기로 고른 사람만) ── */
+        @JavascriptInterface
+        fun favList(): String = PhoneActs.favList(this@MainActivity).toString()
+
+        @JavascriptInterface
+        fun favRemove(alias: String) { PhoneActs.favRemove(this@MainActivity, alias) }
+
+        @JavascriptInterface
+        fun favPick(alias: String) { pickContact(alias.trim().take(20)) }
 
         @JavascriptInterface
         fun version(): String = try {
