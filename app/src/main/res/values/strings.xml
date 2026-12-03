@@ -4,4 +4,7 @@
     <!-- v8 바로가기 -->
     <string name="sc_talk">소리와 대화</string>
     <string name="sc_talk_long">🗣️ 소리와 바로 대화하기</string>
+    <!-- v50 바탕화면 '소리' 위젯 · 바로가기 아이콘 -->
+    <string name="w_label">소리</string>
+    <string name="w_desc">누르면 바로 소리 비서와 대화해요</string>
 </resources>

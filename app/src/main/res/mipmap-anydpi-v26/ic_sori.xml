@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v50 🎙 바탕화면 '소리' 바로가기 아이콘 (앱 아이콘과 따로) -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_sori_bg" />
+    <foreground android:drawable="@drawable/ic_sori_fg" />
+</adaptive-icon>

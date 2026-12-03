@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v50 🎙 소리 바로가기 아이콘 (앞 그림): 마이크 + 양쪽 소리 물결 — 바탕은 @color/ic_sori_bg (보라→분홍 느낌의 진한 보라) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 마이크 몸통 -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M54,30c-5.5,0 -10,4.5 -10,10v14c0,5.5 4.5,10 10,10s10,-4.5 10,-10V40c0,-5.5 -4.5,-10 -10,-10z" />
+    <!-- 받침 -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M70,52c0,8.8 -7.2,16 -16,16s-16,-7.2 -16,-16h-4.5c0,10.4 7.8,19 18.25,20.3V78h-7.25v4.5h19v-4.5h-7.25v-5.7C66.7,71 74.5,62.4 74.5,52H70z" />
+    <!-- 왼쪽 물결 -->
+    <path android:strokeColor="#FFFFD6EC" android:strokeWidth="3.6" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M32,42c-3,3.4 -3,10.6 0,14" />
+    <path android:strokeColor="#B3FFD6EC" android:strokeWidth="3.6" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M25,37c-6,6.4 -6,17.6 0,24" />
+    <!-- 오른쪽 물결 -->
+    <path android:strokeColor="#FFFFD6EC" android:strokeWidth="3.6" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M76,42c3,3.4 3,10.6 0,14" />
+    <path android:strokeColor="#B3FFD6EC" android:strokeWidth="3.6" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M83,37c6,6.4 6,17.6 0,24" />
+</vector>

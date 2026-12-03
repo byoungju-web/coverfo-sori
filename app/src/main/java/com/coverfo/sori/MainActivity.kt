@@ -1052,6 +1052,14 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun favPick(alias: String) { pickContact(alias.trim().take(20)) }
 
+        /* ── v50 🎙 바탕화면에 '소리' 놓기: kind "icon"(바로가기 아이콘) · "widget"(1×1 위젯) → 폰이 지원하면 true (확인 창은 폰이 띄움) ── */
+        @JavascriptInterface
+        fun pinSori(kind: String): Boolean = try {
+            if (kind == "widget") SoriPin.widget(this@MainActivity) else SoriPin.shortcut(this@MainActivity)
+        } catch (e: Exception) {
+            false
+        }
+
         @JavascriptInterface
         fun version(): String = try {
             packageManager.getPackageInfo(packageName, 0).versionName ?: ""
