@@ -357,8 +357,7 @@ class SoriService : Service(), WakeListener.Callback {
                 .put("country", p.getString("ctxCountry", "") ?: "").put("lang", p.getString("ctxLang", "") ?: "")
             /* v8: 최근(6시간 안) 길안내한 목적지 → "가는 길에 휴게소 있어?" 에 목적지를 붙여 검색 */
             if (System.currentTimeMillis() - p.getLong("ctxNaviAt", 0L) < 6 * 3_600_000L) body.put("navi", p.getString("ctxNavi", "") ?: "")
-            /* v10: 화면 도우미가 깔려 있으면 누르기·읽기 도구를 받는다 */
-            if (ScreenHelper.installed(this)) body.put("screen", 1)
+            /* v51 🖐 화면 도우미 종료: 누르기·읽기 도구(screen)는 받지 않는다 */
             /* v20 📞 연락처 찾기 · 바로 전화 · 문자 채워서 열기 도구를 받는다 */
             body.put("phone", 1)
             /* v26: 화면에서 시작한 대화는 WebRTC (최근 24시간 안에 실패했으면 WebSocket) */
@@ -642,16 +641,10 @@ class SoriService : Service(), WakeListener.Callback {
     /* 다른 앱이 앞에 있을 때 "이전 화면": 도우미가 켜져 있으면 그 앱 안에서 뒤로, 아니면 coverfo 화면으로 돌아온다 */
     private fun goBackOther(ev: JSONObject) {
         val callId = ev.optString("call_id")
-        ScreenHelper.call(this, "back", "") { j ->
-            if (j.optBoolean("ok")) {
-                sendOutput(callId, JSONObject().put("ok", true).put("note", "Pressed back inside " + j.optString("app", "the app") + "."), false)
-                emit(JSONObject().put("type", "sori.log").put("text", "▶ 이전 화면 (" + j.optString("app", "앱") + ")").toString())
-            } else {
-                bringToFront(false)
-                sendOutput(callId, JSONObject().put("ok", true).put("note", "Returned from the other app to the coverfo screen."), false)
-                emit(JSONObject().put("type", "sori.log").put("text", "▶ 이전 화면 (coverfo)").toString())
-            }
-        }
+        /* v51 화면 도우미 종료: 다른 앱 안에서 뒤로 가기는 하지 않고 coverfo 화면으로 돌아온다 */
+        bringToFront(false)
+        sendOutput(callId, JSONObject().put("ok", true).put("note", "Returned from the other app to the coverfo screen."), false)
+        emit(JSONObject().put("type", "sori.log").put("text", "▶ 이전 화면 (coverfo)").toString())
     }
 
     private fun screenTool(ev: JSONObject, raw: String) {
