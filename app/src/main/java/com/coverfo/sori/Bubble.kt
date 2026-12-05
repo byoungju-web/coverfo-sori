@@ -36,7 +36,8 @@ class Bubble(private val ctx: Context, private val onClose: (() -> Unit)? = null
         /** 아이콘을 띄워도 되는가: '다른 앱 위에 표시' 권한 + (플레이판이면) 이용자가 켠 경우만 */
         fun allowed(ctx: Context): Boolean {
             if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(ctx)) return false
-            return !BuildConfig.STORE || ctx.getSharedPreferences("sori", Context.MODE_PRIVATE).getBoolean("bubbleOn", false)
+            /* v58 APK판도 플레이판처럼: 이용자가 소리 창에서 '다른 앱 위 아이콘'을 켰을 때만 (처음 값 = 끄기 → 다른 앱을 보는 중에는 말로만) */
+            return ctx.getSharedPreferences("sori", Context.MODE_PRIVATE).getBoolean("bubbleOn", false)
         }
     }
 

@@ -138,6 +138,11 @@ class SoriService : Service(), WakeListener.Callback {
                 if (running) shutdown("대화를 마쳤어요", null, false) else if (!wakeOn) stopAll()
                 return START_NOT_STICKY
             }
+            /* v58 알림의 [말 멈추기] = 아이콘 누르기와 같음 (말하는 중이면 멈추고 바로 듣기) */
+            "hush" -> {
+                if (running) main.post { bubbleTalk() }
+                return START_NOT_STICKY
+            }
             "wake_off" -> {
                 wakeOn = false
                 keepIcon = false
@@ -178,6 +183,7 @@ class SoriService : Service(), WakeListener.Callback {
 
     private fun beginLive() {
         running = true
+        fgKey = ""
         kakaoNoted = false
         keepIcon = false
         bubble?.standby(false)
@@ -203,9 +209,19 @@ class SoriService : Service(), WakeListener.Callback {
             .setContentIntent(openPi)
         if (running) {
             val stopPi = PendingIntent.getService(this, 1, Intent(this, SoriService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
+            /* v58 아이콘 대신 알림이 지금 상태를 보여 줌 (듣는 중 · 말하는 중 · 대기) + 말하는 중엔 [말 멈추기] */
+            val talking = playing || responding
             b.setContentTitle("🗣️ 소리 대화 중")
-                .setContentText(if (wakeOn) "말하면 들어요 · 20초 동안 말이 없으면 대기로 돌아가요" else "말하면 들어요 · 누르면 대화 보기")
-                .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat), "끝내기", stopPi).build())
+                .setContentText(when {
+                    talking -> "🔊 소리가 말하는 중 · 말을 걸거나 [말 멈추기]를 누르면 멈춰요"
+                    dozing -> "💤 대기 중 · \"" + wakeName(this) + "\" 하고 부르면 다시 들어요"
+                    else -> "👂 듣고 있어요 · \"들어가\" 하면 끝나요 · 누르면 대화 보기"
+                })
+            if (talking) {
+                val hushPi = PendingIntent.getService(this, 4, Intent(this, SoriService::class.java).setAction("hush"), PendingIntent.FLAG_IMMUTABLE)
+                b.addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat), "말 멈추기", hushPi).build())
+            }
+            b.addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat), "끝내기", stopPi).build())
         } else {
             val offPi = PendingIntent.getService(this, 3, Intent(this, SoriService::class.java).setAction("wake_off"), PendingIntent.FLAG_IMMUTABLE)
             b.setContentTitle(if (downloading) "🗣️ 음성 인식 파일 내려받는 중…" else "🗣️ '" + wakeName(this) + "' 하고 부르면 대답해요")
@@ -1079,6 +1095,7 @@ class SoriService : Service(), WakeListener.Callback {
             if (front && dozing) wakeUp(false)
             else if (gMode && !dozing && stt?.paused != true && !front && !playing && !responding && !relayBusy && System.currentTimeMillis() - maxOf(lastCmdAt, cmdAt) > DOZE_MS) {   /* v44 쉬는 중엔 💤 안내 안 함 */
                 dozing = true
+                fgRefresh()   /* v58 */
                 bubble?.standby(true)
                 emit(JSONObject().put("type", "sori.log").put("text", "💤 대기 중 — \"${wakeName(this@SoriService)}\" 라고 부르거나 \"~해 줘\" 라고 말하면 다시 들어요").toString())
             }
@@ -1198,7 +1215,17 @@ class SoriService : Service(), WakeListener.Callback {
     /* v37 소리가 대답을 만들거나 말하는 동안은 받아쓰기 멈춤 */
     private fun syncHold() {
         if (playing || responding) lastCmdAt = System.currentTimeMillis()   /* v40 소리가 말하는 동안·말한 직후는 대기로 가지 않음 */
-        main.post { stt?.hold(playing || responding); bargeSync() }
+        main.post { stt?.hold(playing || responding); bargeSync(); fgRefresh() }
+    }
+
+    /* v58 알림 글자를 지금 상태에 맞춤 (바뀌었을 때만) */
+    @Volatile private var fgKey = ""
+    private fun fgRefresh() {
+        if (!running) return
+        val k = if (playing || responding) "p" else if (dozing) "d" else "l"
+        if (k == fgKey) return
+        fgKey = k
+        startFg()
     }
 
     /* v43 🗣 말로 끊기: 폰 음성 인식 대화에서 소리가 대답을 만들거나 말하는 동안만 마이크 크기를 잰다 */
@@ -1241,6 +1268,7 @@ class SoriService : Service(), WakeListener.Callback {
     private fun wakeUp(byVoice: Boolean) {
         if (!dozing) return
         dozing = false
+        fgRefresh()   /* v58 */
         lastCmdAt = System.currentTimeMillis()
         bubble?.standby(false)
         emit(JSONObject().put("type", "sori.log").put("text", if (byVoice) "👂 다시 들어요" else "👂 대기 끝").toString())

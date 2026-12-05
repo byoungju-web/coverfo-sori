@@ -401,7 +401,7 @@ class MainActivity : Activity() {
             if (!p.getBoolean("overlayLater", false)) {
                 AlertDialog.Builder(this)
                     .setTitle("다른 앱 위에 표시를 허용할까요?")
-                    .setMessage("유튜브 같은 다른 앱을 쓰는 중에도 🗣️ 소리 아이콘을 띄우고, 말로 한 명령(길안내 등)을 바로 실행하려면 허용해 주세요. (카카오맵·카카오내비 위에는 아이콘을 띄우지 않고 말로 이어가요)")
+                    .setMessage("카카오맵·유튜브 같은 다른 앱을 보는 중에도 말로 한 명령(앱 열기·길안내 등)을 바로 실행하려면 허용해 주세요. (소리 아이콘은 소리 창에서 켤 때만 떠요)")
                     .setNegativeButton("다음에 하기") { _, _ ->
                         p.edit().putBoolean("overlayLater", true).apply()
                         launchService(token)
@@ -1049,7 +1049,7 @@ class MainActivity : Activity() {
         fun overlayState(): String {
             val perm = Settings.canDrawOverlays(this@MainActivity)
             val want = getSharedPreferences("sori", MODE_PRIVATE).getBoolean("bubbleOn", false)
-            return JSONObject().put("store", BuildConfig.STORE).put("perm", perm).put("on", if (BuildConfig.STORE) want && perm else perm).toString()
+            return JSONObject().put("store", BuildConfig.STORE).put("perm", perm).put("on", want && perm).put("opt", true).toString()   /* v58 APK판도 켜기·끄기 (opt = 이 앱은 켜기·끄기를 받음) */
         }
 
         @JavascriptInterface
