@@ -178,6 +178,7 @@ class SoriService : Service(), WakeListener.Callback {
 
     private fun beginLive() {
         running = true
+        kakaoNoted = false
         keepIcon = false
         bubble?.standby(false)
         tickRetried = false
@@ -1376,12 +1377,19 @@ class SoriService : Service(), WakeListener.Callback {
        내가 직접 연 다른 앱(구글 렌즈 등)으로 갈 때는 띄우지 않는다. coverfo 화면 안에서는 화면의 🟣 */
     @Volatile private var cmdAt = 0L
 
+    @Volatile private var kakaoNoted = false   /* v54 카카오 앱 위 안내는 대화마다 한 번 */
+
     /* v39 force = 앱 안 Hotels.com 화면 (명령 뒤 20초가 지났어도 대화 중이면 아이콘) */
     val hasBubble: Boolean get() = bubble != null
     fun showBubble(force: Boolean = false) {
         main.post {
             if ((!running && !keepIcon) || bubble != null || !Bubble.allowed(this)) return@post   /* v49 플레이판은 이용자가 켠 경우만 */
             if (!force && System.currentTimeMillis() - cmdAt > 20_000L) return@post
+            /* v54 🗺 카카오맵·카카오내비 위에는 아이콘을 띄우지 않음 — 대화(마이크·목소리)는 그대로 · 끝내기는 "들어가" 또는 알림의 끝내기 */
+            if (MainActivity.kakaoOut) {
+                if (running && !kakaoNoted) { kakaoNoted = true; emit(JSONObject().put("type", "sori.log").put("text", "🗺 카카오맵·카카오내비 위에는 소리 아이콘을 띄우지 않아요 · 말로 계속 대화할 수 있어요 (끝내기: \"들어가\" 또는 알림의 끝내기)").toString()) }
+                return@post
+            }
             MainActivity.current?.hideTravelBubble()   /* v39 아이콘은 하나만 */
             /* v15: 대화 중이면 누르면 대화 화면, 대기 모양이면 누르면 바로 다시 대화 */
             /* v37 폰 받아쓰기 대화 중에는 누르면 그 자리에서: 소리가 말하는 중이면 멈추고 바로 듣기 (coverfo 로 가지 않음) */

@@ -46,6 +46,10 @@ class MainActivity : Activity() {
 
     companion object {
         @Volatile var current: MainActivity? = null
+        /* v54 🗺 coverfo 가 카카오맵·카카오내비를 열어 그쪽으로 넘어갔으면 true → 그 위에는 소리 아이콘을 띄우지 않는다 (말로 하는 대화는 그대로)
+           카카오모빌리티 답변(2026-11-25): "화면 위에 오버레이 팝업을 띄워 서비스 UI를 가리거나 변형하는 행위도 제재 대상" — 확인 답을 받을 때까지 안전하게 */
+        @Volatile var kakaoOut = false
+        private val KAKAO_PKGS = setOf("net.daum.android.map", "com.locnall.KimGiSa")
         private const val REQ_MIC = 11
         private const val REQ_NOTI = 12
         private const val REQ_FILE = 13
@@ -81,6 +85,7 @@ class MainActivity : Activity() {
             try {
                 /* v39 아이콘은 하나만: 대화 아이콘이 떠 있으면 여행 아이콘은 띄우지 않음 */
                 if (tBubble != null || SoriService.instance?.running == true || SoriService.instance?.hasBubble == true) return@runOnUiThread
+                if (kakaoOut) return@runOnUiThread   /* v54 카카오맵·카카오내비 위에는 띄우지 않음 */
                 if (!Bubble.allowed(this)) return@runOnUiThread   /* v49 플레이판은 이용자가 켠 경우만 */
                 tBubble = Bubble(applicationContext, onClose = { tBubble = null; travelAt = 0L }) { travelTap() }.also { it.show(); it.standby(false) }
             } catch (e: Exception) { tBubble = null }
@@ -309,6 +314,7 @@ class MainActivity : Activity() {
                 it.selector = null
                 try {
                     travelAt = System.currentTimeMillis()   /* v35 intent:// 로 연 앱(카카오맵·카카오내비 등) 위에도 소리 아이콘 */
+                    kakaoOut = isKakao(it)   /* v54 카카오 앱이면 아이콘 없이 */
                     startActivity(it)
                 } catch (e: ActivityNotFoundException) {
                     val fb = it.getStringExtra("browser_fallback_url")
@@ -329,10 +335,23 @@ class MainActivity : Activity() {
         return true
     }
 
+    /* v54 🗺 여는 곳이 카카오맵·카카오내비(앱 또는 카카오맵 주소)인가 */
+    private fun isKakao(i: Intent): Boolean {
+        return try {
+            val d = i.data
+            val sc = (d?.scheme ?: "").lowercase()
+            val h = (d?.host ?: "").lowercase()
+            val rp: String? = try { packageManager.resolveActivity(i, 0)?.activityInfo?.packageName } catch (e: Exception) { null }
+            val pkg = i.`package` ?: rp ?: ""
+            pkg in KAKAO_PKGS || sc.startsWith("kakaomap") || sc.startsWith("kakaonavi") ||
+                h == "map.kakao.com" || h == "m.map.kakao.com" || h == "place.map.kakao.com" || h.endsWith(".map.kakao.com") || h.startsWith("kakaonavi")
+        } catch (e: Exception) { false }
+    }
+
     private fun openExternal(i: Intent) {
         /* v35 coverfo 가 연 다른 앱(지도·맛집·내비·익스피디아…) 위에도 소리 아이콘 — 전화·문자·메일·스토어는 빼고 */
         val sc = (i.data?.scheme ?: "").lowercase()
-        if (sc !in listOf("tel", "sms", "smsto", "mailto", "market")) travelAt = System.currentTimeMillis()
+        if (sc !in listOf("tel", "sms", "smsto", "mailto", "market")) { travelAt = System.currentTimeMillis(); kakaoOut = isKakao(i) }   /* v54 */
         try {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(i)
@@ -666,6 +685,7 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         current = this
+        kakaoOut = false   /* v54 coverfo 로 돌아왔으면 풀기 */
         if (travelIn) { SoriService.instance?.showBubble(true); showTravelBubble() } else { SoriService.instance?.hideBubble(); hideTravelBubble() }   /* v33 🏨 · v34 */
         retireWake()
         /* 이름 대기를 켜 두었는데 서비스가 없으면(폰을 껐다 켰거나 앱이 정리됐을 때) 화면이 보일 때 다시 켠다 */
@@ -875,6 +895,7 @@ class MainActivity : Activity() {
                     Location(name, lng, lat),
                     NaviOption(coordType = CoordType.WGS84)
                 )
+                kakaoOut = true   /* v54 카카오내비 위에는 아이콘 없이 */
                 runOnUiThread {
                     try { startActivity(i) } catch (e: Exception) { }
                 }
