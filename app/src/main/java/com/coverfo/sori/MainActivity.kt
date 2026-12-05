@@ -401,7 +401,7 @@ class MainActivity : Activity() {
             if (!p.getBoolean("overlayLater", false)) {
                 AlertDialog.Builder(this)
                     .setTitle("다른 앱 위에 표시를 허용할까요?")
-                    .setMessage("카카오맵·유튜브 같은 다른 앱을 쓰는 중에도 🗣️ 소리 아이콘을 띄우고, 말로 한 명령(길안내 등)을 바로 실행하려면 허용해 주세요.")
+                    .setMessage("유튜브 같은 다른 앱을 쓰는 중에도 🗣️ 소리 아이콘을 띄우고, 말로 한 명령(길안내 등)을 바로 실행하려면 허용해 주세요. (카카오맵·카카오내비 위에는 아이콘을 띄우지 않고 말로 이어가요)")
                     .setNegativeButton("다음에 하기") { _, _ ->
                         p.edit().putBoolean("overlayLater", true).apply()
                         launchService(token)
