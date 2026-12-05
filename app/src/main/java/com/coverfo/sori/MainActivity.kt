@@ -49,7 +49,7 @@ class MainActivity : Activity() {
         /* v54 🗺 coverfo 가 카카오맵·카카오내비를 열어 그쪽으로 넘어갔으면 true → 그 위에는 소리 아이콘을 띄우지 않는다 (말로 하는 대화는 그대로)
            카카오모빌리티 답변(2026-11-25): "화면 위에 오버레이 팝업을 띄워 서비스 UI를 가리거나 변형하는 행위도 제재 대상" — 확인 답을 받을 때까지 안전하게 */
         @Volatile var kakaoOut = false
-        private val KAKAO_PKGS = setOf("net.daum.android.map", "com.locnall.KimGiSa")
+        val KAKAO_PKGS = setOf("net.daum.android.map", "com.locnall.KimGiSa")   /* v57 소리가 말로 여는 앱(open_app)도 같은 목록으로 */
         private const val REQ_MIC = 11
         private const val REQ_NOTI = 12
         private const val REQ_FILE = 13

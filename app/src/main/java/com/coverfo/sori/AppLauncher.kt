@@ -127,7 +127,7 @@ object AppLauncher {
         return try {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             ctx.startActivity(i)
-            out.put("ok", true).put("app", label)
+            out.put("ok", true).put("app", label).put("pkg", i.component?.packageName ?: i.`package` ?: "")   /* v57 연 앱이 무엇인지 (카카오 앱이면 아이콘 없이) */
             /* 화면이 다른 앱일 때 백그라운드에서 앱을 여는 것은 '다른 앱 위에 표시' 권한이 있어야 안드로이드가 허락한다 */
             if (!foreground && !Settings.canDrawOverlays(ctx)) out.put("note", "May not open because the 'display over other apps' permission is off.")
             out

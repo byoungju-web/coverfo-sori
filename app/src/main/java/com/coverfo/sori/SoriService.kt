@@ -765,7 +765,13 @@ class SoriService : Service(), WakeListener.Callback {
         val name = args.optString("name")
         val r = AppLauncher.open(this, name, BuildConfig.STORE, MainActivity.current?.resumed == true)
         val ok = r.optBoolean("ok")
-        if (ok) { cmdAt = System.currentTimeMillis(); if (MainActivity.current?.resumed != true) showBubble() }
+        if (ok) {
+            cmdAt = System.currentTimeMillis()
+            /* v57 🗺 "카카오맵 열어 줘"처럼 말로 카카오맵·카카오내비를 열면 그 위에도 아이콘을 띄우지 않음 (이미 떠 있으면 숨김) · 다른 앱이면 다시 띄움 */
+            MainActivity.kakaoOut = r.optString("pkg") in MainActivity.KAKAO_PKGS
+            if (MainActivity.kakaoOut) hideBubble()
+            if (MainActivity.current?.resumed != true) showBubble()
+        }
         sendOutput(ev.optString("call_id"), r, !ok)          // 못 열었으면 비서가 짧게 알려 주도록
         emit(JSONObject().put("type", "sori.log").put("text", (if (ok) "▶ 앱 열기: " else "⚠️ 앱을 열지 못했어요: ") + r.optString("app", name)).toString())
     }
