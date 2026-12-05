@@ -364,6 +364,14 @@ class SoriService : Service(), WakeListener.Callback {
             gMode = !fromWake && sttGoogle(this) && GoogleStt.available(this)   /* v37 폰 받아쓰기면 WebSocket 으로 (마이크를 폰 음성 인식이 씀) */
             wakeG = fromWake && sttGoogle(this) && GoogleStt.available(this)   /* v43 깨울 때 들은 말은 예전 방식으로 보내고, 첫 대답 뒤 폰 음성 인식으로 */
             responding = false
+            /* v52 ⚡ 한 번에 연결(웹과 같은 방식) — 화면에서 시작한 대화. 최근 24시간 안에 실패했으면 예전 방식 */
+            if (!fromWake && System.currentTimeMillis() - p.getLong("rtc2FailAt", 0L) > 24 * 3_600_000L) {
+                when (connectRtc2(JSONObject(body.toString()))) {
+                    0 -> return
+                    2 -> return
+                    else -> if (!running) return
+                }
+            }
             val useRtc = !gMode && !fromWake && System.currentTimeMillis() - p.getLong("rtcFailAt", 0L) > 24 * 3_600_000L
             if (useRtc) body.put("rtc", 1)
             val (code, j) = post(body.toString())
@@ -381,6 +389,66 @@ class SoriService : Service(), WakeListener.Callback {
         } catch (e: Exception) {
             shutdown("연결하지 못했어요", e.message, false)
         }
+    }
+
+    /* ── v52 ⚡ 한 번에 연결 ── 0 = 연결됨 · 1 = 서버가 답을 주기 전에 실패(차감 없음 → 예전 방식으로) · 2 = 끝냄(로그인·크레딧 · 차감 뒤 실패)
+       폰 음성 인식(gMode)이면 WebRTC 는 목소리를 받기만 하고, 내 말은 지금처럼 글로 보낸다 */
+    private fun connectRtc2(body: JSONObject): Int {
+        wake?.let { it.stop(); it.join(800); wake = null }
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            routeOutput(am)
+        } catch (e: Exception) { }
+        val g = gMode
+        var srvCode = 0
+        var srvErr: String? = null
+        val link = RtcLink(this, object : RtcLink.Callback {
+            override fun onRtcOpen() {
+                main.post {
+                    if (!running) return@post
+                    if (g) {
+                        if (startGoogle()) emit(JSONObject().put("type", "sori.log").put("text", "🎙 받아쓰기: 폰 음성 인식(구글 · $sttLangNow)").toString())
+                        else { shutdown("폰 음성 인식을 시작하지 못했어요", "stt", false); return@post }
+                    }
+                    state("live", null)
+                    if (MainActivity.current?.resumed != true) showBubble()
+                    lastActive = System.currentTimeMillis()
+                    main.postDelayed(tick, 60_000)
+                    main.postDelayed(idle, 1_000)
+                }
+            }
+            override fun onRtcMessage(text: String) { handleEvent(text) }
+            override fun onRtcClosed(reason: String?) { shutdown("연결이 끊겼어요", reason, false) }
+        })
+        rtc = link
+        val err = link.startVia(!g) { offer ->
+            body.put("op", "app_start").put("sdp", offer)
+            val (code, j) = post(body.toString())
+            srvCode = code
+            if (code == 200 && j != null && j.optString("sdp").startsWith("v=0")) { cost = j.optInt("cost", 1); Pair(200, j.optString("sdp")) }
+            else { srvErr = j?.optString("error") ?: "code $code"; Pair(code, srvErr ?: "") }
+        }
+        if (err == null) {
+            if (!running) { link.close(); rtc = null }
+            return 0
+        }
+        link.close()
+        rtc = null
+        if (!running) return 2
+        if (srvCode == 401 || srvCode == 402) {
+            shutdown(if (srvCode == 401) "로그인 후 사용할 수 있어요" else "크레딧이 부족해요", null, srvCode == 401)
+            return 2
+        }
+        prefs(this).edit().putLong("rtc2FailAt", System.currentTimeMillis()).apply()
+        android.util.Log.w("SoriRtc2", err)
+        if (link.answered) {
+            /* 서버가 이미 통화를 만들었음(차감됨) → 다시 연결하면 두 번 차감되므로 여기서 끝냄 · 다음 번은 예전 방식 */
+            shutdown("연결하지 못했어요 · 한 번 더 눌러 주세요", err, false)
+            return 2
+        }
+        emit(JSONObject().put("type", "sori.log").put("text", "ℹ️ 기본 연결 방식으로 바꿔 연결해요").toString())
+        return 1
     }
 
     /* ── v26 WebRTC 연결 ── 성공하면 true. 실패하면 정리하고 false (→ WebSocket 으로) */
@@ -487,11 +555,13 @@ class SoriService : Service(), WakeListener.Callback {
                     playing = true
                     bubble?.speaking(true)
                     emit(text)
+                    syncHold()   /* v52 폰 음성 인식 + WebRTC: 소리가 말하는 동안 받아쓰기 쉬기 */
                 }
                 "output_audio_buffer.stopped", "output_audio_buffer.cleared" -> {
                     lastActive = System.currentTimeMillis()
                     if (playing) { playing = false; bubble?.speaking(false) }
                     emit(text)
+                    syncHold()
                 }
                 "input_audio_buffer.speech_started" -> {
                     lastActive = System.currentTimeMillis()
@@ -1085,6 +1155,8 @@ class SoriService : Service(), WakeListener.Callback {
                     main.post {
                         if (!running || !gMode) return@post
                         stt?.stop(); stt = null; gMode = false
+                        /* v52 한 번에 연결(받기만)일 때는 마이크 소리를 보낼 길이 없어 끝낸다 */
+                        if (rtc != null && ws == null) { shutdown("폰 음성 인식을 쓸 수 없어요 · 다시 시작해 주세요", why, false); return@post }
                         emit(JSONObject().put("type", "sori.log").put("text", "ℹ️ 폰 음성 인식을 쓸 수 없어 예전 방식으로 들어요").toString())
                         if (!startMic()) shutdown("마이크를 열지 못했어요", why, false)
                     }
@@ -1265,6 +1337,7 @@ class SoriService : Service(), WakeListener.Callback {
 
     private fun clearPlayback() {
         playQ.clear()
+        if (rtc != null) sendRaw("{\"type\":\"output_audio_buffer.clear\"}")   /* v52 WebRTC: 재생 중인 목소리 멈추기 */
         try {
             track?.pause()
             track?.flush()

@@ -14,6 +14,8 @@ import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.MediaStreamTrack
+import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.audio.JavaAudioDeviceModule
@@ -63,8 +65,27 @@ class RtcLink(private val ctx: Context, private val cb: Callback) {
     private val openLatch = CountDownLatch(1)
     private val iceLatch = CountDownLatch(1)
 
+    /** v52 서버가 답을 줬는가 (= 크레딧이 이미 차감됨) — 그 뒤에 실패하면 예전 방식으로 다시 연결하지 않는다(두 번 차감 방지) */
+    @Volatile var answered = false
+
     /** 연결해서 데이터 채널이 열릴 때까지 기다린다 (작업 스레드에서 부를 것). 성공하면 null, 실패하면 오류 글 */
-    fun start(key: String, http: OkHttpClient): String? {
+    fun start(key: String, http: OkHttpClient): String? = startWith(true, 3) { local ->
+        /* OpenAI 에 보내고 답(answer) 받기 — 키는 서버가 발급한 1회용 임시 키 */
+        val req = Request.Builder().url(CALLS)
+            .header("Authorization", "Bearer $key")
+            .post(local.toRequestBody("application/sdp".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { r -> Pair(r.code, r.body?.string() ?: "") }
+    }
+
+    /**
+     * v52 ⚡ 한 번에 연결 (웹과 같은 방식): 연결 제안(SDP)을 coverfo 서버(app_start)에 보내면 서버가 OpenAI 통화를 만들어 답을 준다.
+     * sendMic = false (폰 음성 인식 받아쓰기): 마이크는 폰 음성 인식이 쓰므로 WebRTC 는 소리를 '받기만' 한다 (내 말은 글로 보냄).
+     * ask(제안) → Pair(응답 코드, 답 SDP 또는 오류 글)
+     */
+    fun startVia(sendMic: Boolean, ask: (String) -> Pair<Int, String>): String? = startWith(sendMic, 2, ask)
+
+    private fun startWith(sendMic: Boolean, iceSec: Long, ask: (String) -> Pair<Int, String>): String? {
         try {
             init(ctx)
             val a = JavaAudioDeviceModule.builder(ctx.applicationContext)
@@ -77,15 +98,21 @@ class RtcLink(private val ctx: Context, private val cb: Callback) {
             factory = f
 
             val cfg = PeerConnection.RTCConfiguration(emptyList())
+            cfg.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN   /* v52 addTransceiver(받기만) 에 필요 · 기본값과 같음 */
             val p = f.createPeerConnection(cfg, Obs()) ?: return "PeerConnection 을 만들지 못했어요"
             pc = p
 
-            /* 마이크 (기본값 = 에코 제거 · 잡음 줄이기 · 소리 크기 맞추기 켜짐, 브라우저와 같은 처리) */
-            val s = f.createAudioSource(MediaConstraints())
-            src = s
-            val t = f.createAudioTrack("mic", s)
-            mic = t
-            p.addTrack(t, listOf("sori"))
+            if (sendMic) {
+                /* 마이크 (기본값 = 에코 제거 · 잡음 줄이기 · 소리 크기 맞추기 켜짐, 브라우저와 같은 처리) */
+                val s = f.createAudioSource(MediaConstraints())
+                src = s
+                val t = f.createAudioTrack("mic", s)
+                mic = t
+                p.addTrack(t, listOf("sori"))
+            } else {
+                /* v52 목소리 받기만 (마이크를 열지 않음) */
+                p.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
+            }
 
             val d = p.createDataChannel("oai-events", DataChannel.Init())
             dc = d
@@ -111,16 +138,12 @@ class RtcLink(private val ctx: Context, private val cb: Callback) {
             /* 제안(offer) 만들기 → 내 쪽 설정 → 접속 후보 모으기(최대 3초) */
             val offer = sdpCall { o -> p.createOffer(o, MediaConstraints()) } ?: return "연결 제안을 만들지 못했어요"
             if (!setCall { o -> p.setLocalDescription(o, offer) }) return "연결 제안을 설정하지 못했어요"
-            iceLatch.await(3, TimeUnit.SECONDS)
+            iceLatch.await(iceSec, TimeUnit.SECONDS)
             val local = p.localDescription?.description ?: offer.description
 
-            /* OpenAI 에 보내고 답(answer) 받기 — 키는 서버가 발급한 1회용 임시 키 */
-            val req = Request.Builder().url(CALLS)
-                .header("Authorization", "Bearer $key")
-                .post(local.toRequestBody("application/sdp".toMediaType()))
-                .build()
-            val (code, answer) = http.newCall(req).execute().use { r -> Pair(r.code, r.body?.string() ?: "") }
+            val (code, answer) = ask(local)
             if (code !in 200..299 || !answer.startsWith("v=0")) return "연결 응답 오류 ($code): " + answer.take(160)
+            answered = true
             if (!setCall { o -> p.setRemoteDescription(o, SessionDescription(SessionDescription.Type.ANSWER, answer)) }) return "연결 응답을 설정하지 못했어요"
 
             if (!openLatch.await(12, TimeUnit.SECONDS)) return "연결이 열리지 않았어요"
