@@ -67,9 +67,13 @@ class RtcLink(private val ctx: Context, private val cb: Callback) {
 
     /** v52 서버가 답을 줬는가 (= 크레딧이 이미 차감됨) — 그 뒤에 실패하면 예전 방식으로 다시 연결하지 않는다(두 번 차감 방지) */
     @Volatile var answered = false
+    /** v53 서버 답을 넣은 바로 그때 부른다 (웹처럼 데이터 채널이 열리기를 기다리지 않고 '말씀하세요') */
+    @Volatile var onAnswer: (() -> Unit)? = null
+    /** v53 데이터 채널이 열리기 전에 보낸 것은 모아 두었다가 열리면 차례로 보낸다 */
+    private val pending = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
     /** 연결해서 데이터 채널이 열릴 때까지 기다린다 (작업 스레드에서 부를 것). 성공하면 null, 실패하면 오류 글 */
-    fun start(key: String, http: OkHttpClient): String? = startWith(true, 3) { local ->
+    fun start(key: String, http: OkHttpClient): String? = startWith(true, 3000) { local ->
         /* OpenAI 에 보내고 답(answer) 받기 — 키는 서버가 발급한 1회용 임시 키 */
         val req = Request.Builder().url(CALLS)
             .header("Authorization", "Bearer $key")
@@ -83,9 +87,9 @@ class RtcLink(private val ctx: Context, private val cb: Callback) {
      * sendMic = false (폰 음성 인식 받아쓰기): 마이크는 폰 음성 인식이 쓰므로 WebRTC 는 소리를 '받기만' 한다 (내 말은 글로 보냄).
      * ask(제안) → Pair(응답 코드, 답 SDP 또는 오류 글)
      */
-    fun startVia(sendMic: Boolean, ask: (String) -> Pair<Int, String>): String? = startWith(sendMic, 2, ask)
+    fun startVia(sendMic: Boolean, ask: (String) -> Pair<Int, String>): String? = startWith(sendMic, 250, ask)   /* v53 접속 후보는 0.25초만 기다리고 보냄 (예전 2초 · 웹은 기다리지 않음) */
 
-    private fun startWith(sendMic: Boolean, iceSec: Long, ask: (String) -> Pair<Int, String>): String? {
+    private fun startWith(sendMic: Boolean, iceMs: Long, ask: (String) -> Pair<Int, String>): String? {
         try {
             init(ctx)
             val a = JavaAudioDeviceModule.builder(ctx.applicationContext)
@@ -120,7 +124,7 @@ class RtcLink(private val ctx: Context, private val cb: Callback) {
                 override fun onBufferedAmountChange(previousAmount: Long) {}
                 override fun onStateChange() {
                     when (d.state()) {
-                        DataChannel.State.OPEN -> if (!opened) { opened = true; openLatch.countDown() }
+                        DataChannel.State.OPEN -> if (!opened) { opened = true; flush(); openLatch.countDown() }
                         DataChannel.State.CLOSED -> lost("데이터 채널이 닫혔어요")
                         else -> {}
                     }
@@ -138,13 +142,14 @@ class RtcLink(private val ctx: Context, private val cb: Callback) {
             /* 제안(offer) 만들기 → 내 쪽 설정 → 접속 후보 모으기(최대 3초) */
             val offer = sdpCall { o -> p.createOffer(o, MediaConstraints()) } ?: return "연결 제안을 만들지 못했어요"
             if (!setCall { o -> p.setLocalDescription(o, offer) }) return "연결 제안을 설정하지 못했어요"
-            iceLatch.await(iceSec, TimeUnit.SECONDS)
+            if (iceMs > 0) iceLatch.await(iceMs, TimeUnit.MILLISECONDS)
             val local = p.localDescription?.description ?: offer.description
 
             val (code, answer) = ask(local)
             if (code !in 200..299 || !answer.startsWith("v=0")) return "연결 응답 오류 ($code): " + answer.take(160)
             answered = true
             if (!setCall { o -> p.setRemoteDescription(o, SessionDescription(SessionDescription.Type.ANSWER, answer)) }) return "연결 응답을 설정하지 못했어요"
+            try { onAnswer?.invoke() } catch (e: Throwable) { }   /* v53 */
 
             if (!openLatch.await(12, TimeUnit.SECONDS)) return "연결이 열리지 않았어요"
             if (closed) return "연결이 닫혔어요"
@@ -157,8 +162,17 @@ class RtcLink(private val ctx: Context, private val cb: Callback) {
 
     fun send(json: String): Boolean {
         val d = dc ?: return false
-        if (closed || d.state() != DataChannel.State.OPEN) return false
+        if (closed) return false
+        if (!opened || d.state() != DataChannel.State.OPEN) { if (!opened) { pending.add(json); return true }; return false }   /* v53 열리기 전이면 모아 둠 */
         return try { d.send(DataChannel.Buffer(ByteBuffer.wrap(json.toByteArray(Charsets.UTF_8)), false)) } catch (e: Exception) { false }
+    }
+
+    private fun flush() {
+        val d = dc ?: return
+        while (true) {
+            val j = pending.poll() ?: break
+            try { d.send(DataChannel.Buffer(ByteBuffer.wrap(j.toByteArray(Charsets.UTF_8)), false)) } catch (e: Exception) { }
+        }
     }
 
     /** 끊기 (모두 정리). 여러 번 불러도 된다. 정리는 작업 스레드에서 */

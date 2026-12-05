@@ -403,10 +403,12 @@ class SoriService : Service(), WakeListener.Callback {
         val g = gMode
         var srvCode = 0
         var srvErr: String? = null
-        val link = RtcLink(this, object : RtcLink.Callback {
+        var began = false
+        val rcb = object : RtcLink.Callback {
             override fun onRtcOpen() {
                 main.post {
-                    if (!running) return@post
+                    if (!running || began) return@post
+                    began = true
                     if (g) {
                         if (startGoogle()) emit(JSONObject().put("type", "sori.log").put("text", "🎙 받아쓰기: 폰 음성 인식(구글 · $sttLangNow)").toString())
                         else { shutdown("폰 음성 인식을 시작하지 못했어요", "stt", false); return@post }
@@ -420,8 +422,11 @@ class SoriService : Service(), WakeListener.Callback {
             }
             override fun onRtcMessage(text: String) { handleEvent(text) }
             override fun onRtcClosed(reason: String?) { shutdown("연결이 끊겼어요", reason, false) }
-        })
+        }
+        val link = RtcLink(this, rcb)
         rtc = link
+        /* v53 웹처럼: 서버 답을 넣자마자 '말씀하세요' (데이터 채널이 열리면 그동안 보낸 말이 차례로 감) */
+        link.onAnswer = { rcb.onRtcOpen() }
         val err = link.startVia(!g) { offer ->
             body.put("op", "app_start").put("sdp", offer)
             val (code, j) = post(body.toString())
