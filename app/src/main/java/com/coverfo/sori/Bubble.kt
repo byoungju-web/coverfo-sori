@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.TextView
 import kotlin.math.abs
 
@@ -28,7 +29,8 @@ import kotlin.math.abs
  * · v49 끌고 있으면 화면 아래에 ✕ 가 나오고, 거기에 놓으면 아이콘이 꺼진다(onClose) · 놓으면 가까운 옆 가장자리에 붙는다.
  *        구글 플레이판(store)은 이용자가 소리 화면에서 '다른 앱 위 아이콘'을 켰을 때만 뜬다 (allowed).
  */
-class Bubble(private val ctx: Context, private val onClose: (() -> Unit)? = null, private val onTap: () -> Unit) {
+/* v54 아이콘 오른쪽 위에 작은 ✕ — ✕ 를 누르면 끄기(들어가기). tapCloses = true 면 아이콘 어디를 눌러도 끄기 (소리 대화 아이콘) */
+class Bubble(private val ctx: Context, private val onClose: (() -> Unit)? = null, private val tapCloses: Boolean = false, private val onTap: () -> Unit) {
 
     companion object {
         /** 아이콘을 띄워도 되는가: '다른 앱 위에 표시' 권한 + (플레이판이면) 이용자가 켠 경우만 */
@@ -96,14 +98,17 @@ class Bubble(private val ctx: Context, private val onClose: (() -> Unit)? = null
             }
         }
     }
+    /* v54 작은 ✕ 자리: 아이콘 오른쪽 위로 조금 튀어나오게 틀을 넓힌다 */
+    private val pad = (9 * ctx.resources.displayMetrics.density).toInt()
+    private val boxW = size + pad
     private val lp = WindowManager.LayoutParams(
-        size, size,
+        boxW, boxW,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        x = prefs.getInt("bx", ctx.resources.displayMetrics.widthPixels - size - 24)
+        x = prefs.getInt("bx", ctx.resources.displayMetrics.widthPixels - boxW - 24)
         y = prefs.getInt("by", ctx.resources.displayMetrics.heightPixels / 2)
     }
     private var shown = false
@@ -144,6 +149,26 @@ class Bubble(private val ctx: Context, private val onClose: (() -> Unit)? = null
         return dx * dx + dy * dy < (90 * dp) * (90 * dp)
     }
 
+    /* v54 작은 ✕ (끄기를 받는 아이콘일 때만) */
+    private val badgeSize = (20 * dp).toInt()
+    private val badge = TextView(ctx).apply {
+        gravity = Gravity.CENTER
+        text = "✕"
+        textSize = 10f
+        setTextColor(Color.WHITE)
+        includeFontPadding = false
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#E61F1B2E")); setStroke((1.5f * dp).toInt(), Color.WHITE) }
+        elevation = 14f
+    }
+    private val box = FrameLayout(ctx).apply {
+        clipChildren = false
+        clipToPadding = false
+        addView(view, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.START))
+        if (onClose != null) addView(badge, FrameLayout.LayoutParams(badgeSize, badgeSize, Gravity.TOP or Gravity.END))
+    }
+    /** ✕ 가까이를 눌렀나 (틀 오른쪽 위) */
+    private fun onBadge(x: Float, y: Float): Boolean = onClose != null && x > boxW - badgeSize * 1.4f && y < badgeSize * 1.4f
+
     @SuppressLint("ClickableViewAccessibility")
     fun show() {
         if (shown) return
@@ -152,10 +177,12 @@ class Bubble(private val ctx: Context, private val onClose: (() -> Unit)? = null
         var ox = 0
         var oy = 0
         var moved = false
-        view.setOnTouchListener { _, e ->
+        var downX = 0f
+        var downY = 0f
+        box.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; moved = false
+                    sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; moved = false; downX = e.x; downY = e.y
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -165,7 +192,7 @@ class Bubble(private val ctx: Context, private val onClose: (() -> Unit)? = null
                     if (moved) {
                         lp.x = ox + dx.toInt()
                         lp.y = oy + dy.toInt()
-                        try { wm.updateViewLayout(view, lp) } catch (x: Exception) { }
+                        try { wm.updateViewLayout(box, lp) } catch (x: Exception) { }
                         if (xShown) { val near = nearX(); xView.scaleX = if (near) 1.25f else 1f; xView.scaleY = xView.scaleX }
                     }
                     true
@@ -179,17 +206,20 @@ class Bubble(private val ctx: Context, private val onClose: (() -> Unit)? = null
                     } else if (moved) {
                         /* 가까운 옆 가장자리에 붙이기 */
                         val w = ctx.resources.displayMetrics.widthPixels
-                        lp.x = if (lp.x + size / 2 < w / 2) 0 else w - size
-                        try { wm.updateViewLayout(view, lp) } catch (x: Exception) { }
+                        lp.x = if (lp.x + boxW / 2 < w / 2) 0 else w - boxW
+                        try { wm.updateViewLayout(box, lp) } catch (x: Exception) { }
                         prefs.edit().putInt("bx", lp.x).putInt("by", lp.y).apply()
-                    } else if (e.action == MotionEvent.ACTION_UP) onTap()
+                    } else if (e.action == MotionEvent.ACTION_UP) {
+                        /* v54 ✕ 를 눌렀거나(어느 아이콘이든) · 소리 대화 아이콘은 어디를 눌러도 → 들어가기(끄기) */
+                        if (onClose != null && (tapCloses || onBadge(downX, downY))) { hide(); onClose.invoke() } else onTap()
+                    }
                     true
                 }
                 else -> false
             }
         }
         try {
-            wm.addView(view, lp)
+            wm.addView(box, lp)
             shown = true
             cubeFace(if (standbyOn) 0 else face)
         } catch (x: Exception) {
@@ -200,7 +230,7 @@ class Bubble(private val ctx: Context, private val onClose: (() -> Unit)? = null
         showX(false)
         if (!shown) return
         main.post { anim?.cancel(); anim = null }
-        try { wm.removeView(view) } catch (x: Exception) { }
+        try { wm.removeView(box) } catch (x: Exception) { }
         shown = false
     }
 

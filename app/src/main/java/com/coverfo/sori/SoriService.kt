@@ -1196,7 +1196,7 @@ class SoriService : Service(), WakeListener.Callback {
 
     /* v43 🗣 말로 끊기: 폰 음성 인식 대화에서 소리가 대답을 만들거나 말하는 동안만 마이크 크기를 잰다 */
     private fun bargeSync() {
-        val want = running && gMode && !dozing && (playing || responding) && bargeVoice(this)
+        val want = running && gMode && !dozing && playing && bargeVoice(this)   /* v54 소리 목소리가 나오는 동안만 잼 (대답을 만드는 중 · 목록 찾는 중에 주변 소리로 잘못 멈추던 것) */
         if (want && barge == null) {
             barge = VoiceBarge(this) {
                 if (barge != null && running) {
@@ -1387,7 +1387,7 @@ class SoriService : Service(), WakeListener.Callback {
             /* v37 폰 받아쓰기 대화 중에는 누르면 그 자리에서: 소리가 말하는 중이면 멈추고 바로 듣기 (coverfo 로 가지 않음) */
             /* v45 소리 아이콘을 누르면: 소리가 말하는(대답을 만드는) 중이면 멈추고, 아니면 소리를 끈다 · 꺼져 있으면 다시 대화 */
             /* v49 ✕ 로 끌어 끄면: 아이콘을 없애고 대화 중이면 대화도 끝냄 (마이크 · 알림도 같이 꺼짐) */
-            bubble = Bubble(this, onClose = { bubble = null; keepIcon = false; if (running) shutdown("대화를 마쳤어요", null, false) }) { if (running) { if (playing || responding) bubbleTalk() else shutdown("대화를 마쳤어요", null, false) } else talkFront() }.also {
+            bubble = Bubble(this, onClose = { bubble = null; keepIcon = false; if (running) shutdown("대화를 마쳤어요", null, false) }, tapCloses = true) {   /* v54 아이콘(또는 작은 ✕)을 누르면 들어가기 */ if (running) { if (playing || responding) bubbleTalk() else shutdown("대화를 마쳤어요", null, false) } else talkFront() }.also {
                 it.show()
                 if (running) it.speaking(playing) else it.standby(true)
             }

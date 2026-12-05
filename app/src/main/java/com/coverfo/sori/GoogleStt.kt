@@ -93,6 +93,7 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
         on = false
         listening = false
         main.removeCallbacks(go)
+        main.removeCallbacks(again)
         main.removeCallbacks(pauseNote)
         try { sr?.cancel() } catch (e: Exception) { }
         try { sr?.destroy() } catch (e: Exception) { }
@@ -106,6 +107,7 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
         held = h
         if (h) {
             main.removeCallbacks(go)
+            main.removeCallbacks(again)
             main.removeCallbacks(pauseNote)
             if (listening) {
                 listening = false
@@ -120,6 +122,9 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
         try { sr?.destroy() } catch (e: Exception) { }
         sr = try { SpeechRecognizer.createSpeechRecognizer(ctx).also { it.setRecognitionListener(this) } } catch (e: Exception) { null }
     }
+
+    /* v54 대답을 기다리다 대답이 없으면 다시 듣기 */
+    private val again = Runnable { if (on && !held && !listening && !paused) next(0) }
 
     private fun next(ms: Long) {
         main.removeCallbacks(go)
@@ -160,7 +165,8 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
         gotAny = true
         val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
         if (t.isNotEmpty() && !held && on) cb.onText(t)
-        if (on && !held) pause()   /* v44 한 마디 받았으면 쉼 → 대답이 끝나면(hold false) 다시 한 번 */
+        /* v54 한 마디 받았으면 소리 대답을 기다림(hold) — 4초 안에 대답이 시작되지 않으면 다시 듣기 (예전: 쉼 ⏸) */
+        if (on && !held) { main.removeCallbacks(again); main.postDelayed(again, 4000) }
     }
 
     override fun onError(error: Int) {
@@ -168,7 +174,7 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
         BeepMute.release(350)   /* v41 */
         if (!on || held) return                       // 멈추는 중에 오는 오류는 무시
         when (error) {
-            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> { errs = 0; pause() }   // v44 말이 없었음 → 계속 다시 켜지 않고 쉼 (누르면 다시)
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> { errs = 0; next(250) }   // v54 말이 없었어도 계속 다시 듣기 (30초 동안 말이 없으면 소리가 대화를 끔)
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { on = false; cb.onFatal("permission") }
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> { create(); next(400) }
             12, 13 -> { on = false; cb.onFatal("language $error") }   // ERROR_LANGUAGE_NOT_SUPPORTED · ERROR_LANGUAGE_UNAVAILABLE
