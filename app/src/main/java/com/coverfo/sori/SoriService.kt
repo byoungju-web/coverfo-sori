@@ -381,17 +381,33 @@ class SoriService : Service(), WakeListener.Callback {
             gMode = !fromWake && sttGoogle(this) && GoogleStt.available(this)   /* v37 폰 받아쓰기면 WebSocket 으로 (마이크를 폰 음성 인식이 씀) */
             wakeG = fromWake && sttGoogle(this) && GoogleStt.available(this)   /* v43 깨울 때 들은 말은 예전 방식으로 보내고, 첫 대답 뒤 폰 음성 인식으로 */
             responding = false
+            /* v60 🟦 서버 설정(SORI_ENGINE)이 Gemini 면 Gemini Live 로 — 준비가 실패하면 서버가 대신 OpenAI 키를 줘서 아래 예전 방식(WebSocket)으로 */
+            var pre: Pair<Int, JSONObject?>? = null
+            val eng = try { post("{\"op\":\"engine\"}").second?.optString("engine") ?: "" } catch (e: Exception) { "" }
+            if (eng == "gemini") {
+                val gr = post(JSONObject(body.toString()).put("gem", 1).toString())
+                val gj = gr.second
+                if (gr.first == 200 && gj != null && gj.optString("engine") == "gemini" && gj.optString("token").isNotEmpty()) {
+                    cost = gj.optInt("cost", 1)
+                    if (!running) return
+                    startGem(gj)
+                    return
+                }
+                pre = gr
+                val ge = gj?.optString("gem_error") ?: ""
+                if (ge.isNotEmpty()) emit(JSONObject().put("type", "sori.log").put("text", "⚠️ Gemini 연결 실패 → OpenAI 로 연결해요 · " + ge.take(200)).toString())
+            }
             /* v52 ⚡ 한 번에 연결(웹과 같은 방식) — 화면에서 시작한 대화. 최근 24시간 안에 실패했으면 예전 방식 */
-            if (!fromWake && System.currentTimeMillis() - p.getLong("rtc2FailAt", 0L) > 24 * 3_600_000L) {
+            if (pre == null && !fromWake && System.currentTimeMillis() - p.getLong("rtc2FailAt", 0L) > 24 * 3_600_000L) {
                 when (connectRtc2(JSONObject(body.toString()))) {
                     0 -> return
                     2 -> return
                     else -> if (!running) return
                 }
             }
-            val useRtc = !gMode && !fromWake && System.currentTimeMillis() - p.getLong("rtcFailAt", 0L) > 24 * 3_600_000L
+            val useRtc = pre == null && !gMode && !fromWake && System.currentTimeMillis() - p.getLong("rtcFailAt", 0L) > 24 * 3_600_000L
             if (useRtc) body.put("rtc", 1)
-            val (code, j) = post(body.toString())
+            val (code, j) = pre ?: post(body.toString())
             if (code != 200 || j == null || j.optString("key").isEmpty()) {
                 val msg = when (code) { 401 -> "로그인 후 사용할 수 있어요"; 402 -> "크레딧이 부족해요"; else -> "연결하지 못했어요" }
                 shutdown(msg, if (code == 401 || code == 402) null else (j?.optString("error") ?: "code $code"), code == 401)
@@ -406,6 +422,20 @@ class SoriService : Service(), WakeListener.Callback {
         } catch (e: Exception) {
             shutdown("연결하지 못했어요", e.message, false)
         }
+    }
+
+    /* ── v60 🟦 Gemini Live 연결 (GemLink 가 OpenAI 모양 ↔ Gemini 모양을 바꿔 줌 · 그래서 ws?.send · Listener 는 예전 그대로) ── */
+    private fun startGem(gj: JSONObject) {
+        val gt = gj.optString("gt")
+        emit(JSONObject().put("type", "sori.log").put("text", "🟦 소리 엔진: Gemini Live · " + gj.optString("model").removePrefix("models/")).toString())
+        ws = GemLink(http, Listener(), gj.optString("token"), gj.optJSONObject("setup") ?: JSONObject(),
+            newToken = {
+                try {
+                    val r = post(JSONObject().put("op", "gem_token").put("gt", gt).toString())
+                    if (r.first == 200) r.second?.optString("token")?.takeIf { it.isNotEmpty() } else null
+                } catch (e: Exception) { null }
+            },
+            note = { t -> emit(JSONObject().put("type", "sori.log").put("text", t).toString()) })
     }
 
     /* ── v52 ⚡ 한 번에 연결 ── 0 = 연결됨 · 1 = 서버가 답을 주기 전에 실패(차감 없음 → 예전 방식으로) · 2 = 끝냄(로그인·크레딧 · 차감 뒤 실패)
