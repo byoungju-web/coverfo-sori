@@ -1054,7 +1054,7 @@ class SoriService : Service(), WakeListener.Callback {
             val r = KakaoSend.send(this, to, a.optString("text"))
             relayLog(when (r) {
                 "auto" -> "💬 카톡: 대화방을 찾아 보내는 중이에요"
-                "noapp" -> "💬 카카오톡이 없어 공유 창을 열었어요"
+                "noapp" -> "💬 카카오톡®이 없어 공유 창을 열었어요"
                 else -> "💬 카톡에서 보낼 대화방을 눌러 주세요"
             })
             if (r != "auto") break      // 1탭 보내기는 한 번만 (화면이 겹치지 않게)
@@ -1451,7 +1451,7 @@ class SoriService : Service(), WakeListener.Callback {
             if (!force && System.currentTimeMillis() - cmdAt > 20_000L) return@post
             /* v54 🗺 카카오맵·카카오내비 위에는 아이콘을 띄우지 않음 — 대화(마이크·목소리)는 그대로 · 끝내기는 "들어가" 또는 알림의 끝내기 */
             if (MainActivity.kakaoOut) {
-                if (running && !kakaoNoted) { kakaoNoted = true; emit(JSONObject().put("type", "sori.log").put("text", "🗺 카카오맵·카카오내비 위에는 소리 아이콘을 띄우지 않아요 · 말로 계속 대화할 수 있어요 (끝내기: \"들어가\" 또는 알림의 끝내기)").toString()) }
+                if (running && !kakaoNoted) { kakaoNoted = true; emit(JSONObject().put("type", "sori.log").put("text", "🗺 카카오맵®·카카오내비® 위에는 소리 아이콘을 띄우지 않아요 · 말로 계속 대화할 수 있어요 (끝내기: \"들어가\" 또는 알림의 끝내기)").toString()) }
                 return@post
             }
             MainActivity.current?.hideTravelBubble()   /* v39 아이콘은 하나만 */

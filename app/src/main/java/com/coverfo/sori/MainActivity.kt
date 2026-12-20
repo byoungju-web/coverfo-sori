@@ -401,7 +401,7 @@ class MainActivity : Activity() {
             if (!p.getBoolean("overlayLater", false)) {
                 AlertDialog.Builder(this)
                     .setTitle("다른 앱 위에 표시를 허용할까요?")
-                    .setMessage("카카오맵·유튜브 같은 다른 앱을 보는 중에도 말로 한 명령(앱 열기·길안내 등)을 바로 실행하려면 허용해 주세요. (소리 아이콘은 소리 창에서 켤 때만 떠요)")
+                    .setMessage("카카오맵®·유튜브 같은 다른 앱을 보는 중에도 말로 한 명령(앱 열기·길안내 등)을 바로 실행하려면 허용해 주세요. (소리 아이콘은 소리 창에서 켤 때만 떠요)")
                     .setNegativeButton("다음에 하기") { _, _ ->
                         p.edit().putBoolean("overlayLater", true).apply()
                         launchService(token)
@@ -502,7 +502,7 @@ class MainActivity : Activity() {
             p.edit().putBoolean("overlayAskedWake", true).apply()
             AlertDialog.Builder(this)
                 .setTitle("다른 앱 위에 표시를 허용할까요?")
-                .setMessage("유튜브·카카오맵 같은 다른 앱을 보는 중에 \"카톡 켜 줘\"처럼 말해서 앱을 열려면 이 권한이 필요해요.")
+                .setMessage("유튜브·카카오맵® 같은 다른 앱을 보는 중에 \"카톡 켜 줘\"처럼 말해서 앱을 열려면 이 권한이 필요해요.")
                 .setNegativeButton("다음에 하기", null)
                 .setPositiveButton("권한 설정") { _, _ ->
                     try { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } catch (e: Exception) { }
@@ -522,7 +522,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("카톡 자동 보내기를 켤까요?")
             .setMessage("\"소리야, 미팅 준비해서 카톡으로도 보내\"처럼 시키고 보내기를 확인하면, 카톡 공유 화면에서 받는 사람 이름으로 대화방을 찾아 대신 눌러 줘요.\n\n" +
-                "• 카카오톡 화면만 보고, 화면 내용은 저장하거나 어디로도 보내지 않아요.\n" +
+                "• 카카오톡® 화면만 보고, 화면 내용은 저장하거나 어디로도 보내지 않아요.\n" +
                 "• 보내기를 확인했을 때만 동작하고, 언제든 끌 수 있어요.\n\n" +
                 "켜는 방법: 설정 열기 → '설치된 앱'(또는 '다운로드한 앱') → 'coverfo 소리 · 카톡 자동 보내기' → 켜기\n\n" +
                 "'제한된 설정' 이라고 나오면: 아래 '앱 정보' → 오른쪽 위 ⋮ → '제한된 설정 허용' → 다시 설정 열기")
