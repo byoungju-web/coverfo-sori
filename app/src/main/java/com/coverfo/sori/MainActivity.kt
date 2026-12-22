@@ -60,8 +60,9 @@ class MainActivity : Activity() {
         private const val REQ_MIC2 = 18  /* v48 🎙 크롬에서 온 🎙 를 앱이 직접 듣기 */
         private const val REQ_PICK = 19  /* v49 플레이판 📇 연락처 선택기로 한 사람 고르기 */
         private const val HOME = "https://coverfo.com/"
-        /* Google 로그인이 끝나면 돌아올 coverfo 페이지 → 거기서 coverfosori://login 으로 앱에 넘겨줌 (Supabase Redirect URLs 에 등록 필요) */
-        private const val APP_LOGIN = "https://coverfo.com/app-login.html"
+        /* Google 로그인이 끝나면 돌아올 곳 — v59: 앱 주소로 바로 (Supabase Redirect URLs 에 coverfosori://login 등록 필요)
+           전에는 coverfo.com/app-login.html 을 거쳐 앱으로 넘겼는데, 그 페이지에서 "로그인을 마쳤어요" 가 뜬 채 멈추고 단추를 눌러야 했음 (이용자 폰) */
+        private const val APP_LOGIN = "coverfosori://login"
         /* 이 앱 안(웹뷰)에서 그대로 여는 곳: coverfo 와 로그인(카카오·네이버·애플·수파베이스) */
         private val INSIDE = listOf("coverfo.com", "podotalk.kr", "supabase.co", "kauth.kakao.com", "accounts.kakao.com",
             "logins.daum.net", "nid.naver.com", "appleid.apple.com", "accounts.google.com")
@@ -97,11 +98,63 @@ class MainActivity : Activity() {
     @Volatile var curHost = "coverfo.com"
     fun onCoverfo(): Boolean = curHost == "coverfo.com" || curHost.endsWith(".coverfo.com")
     private val afterHome = mutableListOf<String>()
-    /* v39 Hotels.com 화면에서 "뒤로 가": 그 화면 안에서 한 칸 뒤로 (더 없으면 coverfo 홈) */
-    fun travelBack() { runOnUiThread { try { if (web.canGoBack()) web.goBack() else web.loadUrl(HOME) } catch (e: Exception) { } } }
+    /* v59 🏨 Hotels.com 은 coverfo 화면 위에 겹친 화면(tw)에서 연다.
+       전에는 같은 화면에서 열어서, 뒤로가기를 누르면 coverfo 를 처음부터 다시 불러와 방금 보던 창(한 번에 준비 등)이 사라지고
+       로그인이 풀린 홈이 보였음 (이용자 폰). 이제 coverfo 화면은 그대로 두고 겹친 화면만 닫는다. */
+    private var tw: WebView? = null
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openTravel(u: String) {
+        try {
+            val t = tw ?: WebView(this).also { v ->
+                val s = v.settings
+                s.javaScriptEnabled = true
+                s.domStorageEnabled = true
+                s.databaseEnabled = true
+                s.setSupportMultipleWindows(false)
+                s.userAgentString = web.settings.userAgentString
+                CookieManager.getInstance().setAcceptThirdPartyCookies(v, true)
+                v.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        if (!request.isForMainFrame) return false
+                        val url = request.url.toString()
+                        val sc = (request.url.scheme ?: "").lowercase()
+                        val h = (request.url.host ?: "").lowercase()
+                        if (sc == "http" || sc == "https") {
+                            if (h == "coverfo.com" || h.endsWith(".coverfo.com")) { closeTravel(); if (!handleUrl(url)) web.loadUrl(url); return true }
+                            return false   /* Hotels.com 안에서 이어지는 이동(예약 단계 포함)은 이 화면 안에서 */
+                        }
+                        return handleUrl(url)   /* intent:// 등은 예전처럼 */
+                    }
+                    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                        super.doUpdateVisitedHistory(view, url, isReload)
+                        try { if (tw != null) curHost = (Uri.parse(url ?: "").host ?: "").lowercase() } catch (e: Exception) { }
+                    }
+                }
+                (web.parent as ViewGroup).addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                tw = v
+            }
+            travelIn = true
+            curHost = (Uri.parse(u).host ?: "").lowercase()
+            t.loadUrl(u)
+        } catch (e: Exception) {
+            tw = null
+            web.loadUrl(u)   /* 겹친 화면을 못 만들면 예전처럼 같은 화면에서 */
+        }
+    }
+    fun closeTravel() {
+        val t = tw ?: return
+        tw = null
+        try { (t.parent as? ViewGroup)?.removeView(t); t.stopLoading(); t.destroy() } catch (e: Exception) { }
+        if (travelIn) { SoriService.instance?.hideBubble(); hideTravelBubble() }
+        travelIn = false; hop = false
+        curHost = try { (Uri.parse(web.url ?: HOME).host ?: "coverfo.com").lowercase() } catch (e: Exception) { "coverfo.com" }
+    }
+    /* v39 Hotels.com 화면에서 "뒤로 가": 그 화면 안에서 한 칸 뒤로 (더 없으면 coverfo — v59 겹친 화면을 닫아 보던 화면 그대로) */
+    fun travelBack() { runOnUiThread { try { val t = tw; if (t != null) { if (t.canGoBack()) t.goBack() else closeTravel() } else if (web.canGoBack()) web.goBack() else web.loadUrl(HOME) } catch (e: Exception) { } } }
     /* v39 Hotels.com 화면에서 다른 명령: coverfo 홈으로 돌아온 뒤(화면이 다 뜬 다음) 명령을 화면에 넘김 — Hotels.com 화면에는 명령 받는 곳이 없음 */
     fun homeThenEmit(json: String) {
         runOnUiThread {
+            if (tw != null) { closeTravel(); emit(json); return@runOnUiThread }   /* v59 겹친 화면만 닫으면 coverfo 화면이 그대로 있음 */
             synchronized(afterHome) { afterHome.add(json) }
             try { web.loadUrl(HOME) } catch (e: Exception) { }
         }
@@ -173,7 +226,7 @@ class MainActivity : Activity() {
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 /* v30 🏨 뒤로가기 등으로 coverfo 화면에 돌아오면 Hotels.com 안 보기 끝 */
-                try { val h = (Uri.parse(url ?: "").host ?: "").lowercase(); curHost = h; if (h == "coverfo.com" || h.endsWith(".coverfo.com")) { if (travelIn) { SoriService.instance?.hideBubble(); hideTravelBubble() }; travelIn = false; hop = false } } catch (e: Exception) { }
+                if (tw == null) try { val h = (Uri.parse(url ?: "").host ?: "").lowercase(); curHost = h; if (h == "coverfo.com" || h.endsWith(".coverfo.com")) { if (travelIn) { SoriService.instance?.hideBubble(); hideTravelBubble() }; travelIn = false; hop = false } } catch (e: Exception) { }
                 if (!BuildConfig.STORE) return
                 if (StoreGuard.blocked(url)) {
                     storeBlocked()
@@ -187,7 +240,7 @@ class MainActivity : Activity() {
                 super.onPageFinished(view, url)
                 /* v39 Hotels.com 에서 돌아온 뒤 미뤄 둔 소리 명령을 화면에 넘김 (화면 스크립트가 준비될 시간을 조금 줌) */
                 try {
-                    val h = (Uri.parse(url).host ?: "").lowercase(); curHost = h
+                    val h = (Uri.parse(url).host ?: "").lowercase(); if (tw == null) curHost = h
                     if (h == "coverfo.com" || h.endsWith(".coverfo.com")) {
                         val list = synchronized(afterHome) { val l = afterHome.toList(); afterHome.clear(); l }
                         if (list.isNotEmpty()) web.postDelayed({ list.forEach { emit(it) } }, 1500)
@@ -290,10 +343,10 @@ class MainActivity : Activity() {
                 return false
             }
             if (TRAVEL_IN.any { host == it || host.endsWith(".$it") }) {   /* v30 🏨 */
-                travelIn = true
+                openTravel(u)   /* v59 coverfo 화면 위 겹친 화면에서 */
                 SoriService.instance?.showBubble(true)   /* v33 🏨 앱 안 Hotels.com 화면에도 소리 아이콘 · v39 명령 뒤 20초가 지나도 (대화 중이면 늘) */
                 showTravelBubble()   /* v34 소리 대화가 꺼져 있어도 */
-                return false
+                return true
             }
             if (travelIn) return false   /* v30 🏨 Hotels.com 안에서 이어지는 이동 */
             /* v31 ✈️🚗 */
@@ -759,6 +812,17 @@ class MainActivity : Activity() {
         d.getQueryParameter("code")?.let { j.put("code", it) }
         d.getQueryParameter("at")?.let { j.put("at", it) }
         d.getQueryParameter("rt")?.let { j.put("rt", it) }
+        /* v59 Supabase 가 앱 주소로 바로 돌려보낼 때는 값이 # 뒤에 붙어 옴 (#access_token=…&refresh_token=…) */
+        try {
+            val f = d.encodedFragment
+            if (!f.isNullOrEmpty()) {
+                val q = Uri.parse("x://x?$f")
+                q.getQueryParameter("access_token")?.let { j.put("at", it) }
+                q.getQueryParameter("refresh_token")?.let { j.put("rt", it) }
+                val er = q.getQueryParameter("error_description") ?: q.getQueryParameter("error")
+                if (er != null && j.length() == 0) { runOnUiThread { try { android.widget.Toast.makeText(this, "Google 로그인을 마치지 못했어요: $er", android.widget.Toast.LENGTH_LONG).show() } catch (e: Exception) { } } }
+            }
+        } catch (e: Exception) { }
         if (j.length() == 0) return true
         pendingLogin = j.toString()
         return true
@@ -768,6 +832,7 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (askPerm(intent)) return
+        closeTravel()   /* v59 소리 아이콘·알림 등으로 돌아오면 겹친 Hotels.com 화면은 닫고 coverfo 로 */
         /* v48 🎙 크롬에서 온 🎙 (mic2): 홈이 떠 있으면 바로 듣고, 아니면 홈을 불러온 뒤 듣기 */
         if (isMic2(intent)) {
             if (onCoverfo()) startMic2() else { pendingMic2 = true; web.loadUrl(HOME) }
@@ -796,6 +861,8 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        /* v59 🏨 겹친 Hotels.com 화면: 그 안에서 한 칸 뒤로, 더 없으면 닫기 → 아래 coverfo 화면(방금 보던 창 · 로그인)이 그대로 보임 */
+        tw?.let { t -> if (t.canGoBack()) t.goBack() else closeTravel(); return }
         /* v9: 화면에 열린 소리 대화 창 · 결과 창이 있으면 먼저 하나씩 닫는다 (window.cfLiveBack). 없으면 예전처럼 뒤로 */
         try {
             web.evaluateJavascript("(window.cfLiveBack&&window.cfLiveBack())?1:0") { r ->
@@ -814,6 +881,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        closeTravel()
         if (current === this) current = null
         super.onDestroy()
     }
