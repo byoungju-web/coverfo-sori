@@ -66,7 +66,7 @@ class SoriService : Service(), WakeListener.Callback {
         private const val HUB = "https://coverfo.com/api/hub"
         private const val RATE = 24000
         const val DEFAULT_NAME = "소리야"
-        private const val IDLE_MS = 20_000L
+        private const val IDLE_MS = 30_000L   /* v859 20초 → 30초 */
         private const val DOZE_MS = 10_000L   /* v40 💤 */
         private const val OFF_MS = 30_000L    /* v45 말이 없으면 30초 뒤 소리 끄기 */
 
@@ -267,6 +267,7 @@ class SoriService : Service(), WakeListener.Callback {
 
     private fun startWake() {
         if (!wakeOn || running || wake?.running == true) return
+        if (MainActivity.current?.resumed != true) { endWake(); return }   /* v859 coverfo 화면이 보일 때만 */
         val w = WakeListener(this, this)
         w.names = listOf(wakeName(this)) + wakeAlts(this)
         w.test = wakeTest
@@ -274,6 +275,16 @@ class SoriService : Service(), WakeListener.Callback {
         w.start()
         startFg()
         wakeEmit("listening", null)
+    }
+
+    /* v859: coverfo 화면이 안 보이면 이름 듣기 끝 (설정은 켜짐 그대로 — 화면으로 돌아오면 다시 켬) */
+    private fun endWake() {
+        wakeOn = false
+        stopAll()
+    }
+
+    fun sleepWake() {
+        main.post { if (wakeOn && !running && !downloading && MainActivity.current?.resumed != true) endWake() }
     }
 
     private fun stopWake() {
@@ -1111,8 +1122,8 @@ class SoriService : Service(), WakeListener.Callback {
     private val idle: Runnable = object : Runnable {
         override fun run() {
             if (!running) return
-            if (wakeOn && !playing && !relayBusy && System.currentTimeMillis() - lastActive > IDLE_MS) {
-                shutdown("말씀이 없어 대기로 돌아갔어요", null, false)
+            if (wakeOn && !playing && !responding && !relayBusy && System.currentTimeMillis() - maxOf(lastActive, lastCmdAt) > IDLE_MS) {
+                shutdown("말씀이 없어 들어갔어요 · 부르면 다시 나와요", null, false)   /* v859 아이콘도 함께 들어간다 */
                 return
             }
             /* v45 대화가 없으면 30초 뒤 저절로 끄기 (소리가 말하거나 대답을 만드는 중 · 전화 연결 중은 빼고) */
@@ -1540,7 +1551,8 @@ class SoriService : Service(), WakeListener.Callback {
             wake?.let { it.stop(); wake = null }
             fromWake = false
             relayState = null
-            if (wakeOn) {
+            if (wakeOn && MainActivity.current?.resumed != true) endWake()   /* v859 */
+            else if (wakeOn) {
                 startFg()
                 main.postDelayed({ if (wakeOn && !running) ensureModelThenListen() }, 600)
             } else stopAll()

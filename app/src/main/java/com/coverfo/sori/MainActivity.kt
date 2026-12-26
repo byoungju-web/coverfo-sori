@@ -500,9 +500,8 @@ class MainActivity : Activity() {
 
     /* ── ① 이름 부르기 대기 켜기·끄기 ── */
     fun setWake(on: Boolean, name: String, token: String) {
-        /* v23: 이름 부르기 대기는 쓰지 않음 — TV·설교 같은 주변 말소리에 잘못 반응해서. 켜기 요청도 끄기로 처리
-           (대화 시작은 coverfo 홈의 소리 단추 한 번 · 떠 있는 아이콘 · 바로가기) */
-        if (on) { setWake(false, name, token); return }
+        /* v859: 이름 부르기를 다시 쓸 수 있게 — 처음에는 꺼짐, 소리 창에서 직접 켠 사람만.
+           coverfo 화면이 보일 때만 듣는다 (다른 앱으로 넘어가면 onStop 에서 마이크를 놓는다 — 주변 말소리에 덜 반응하게) */
         val p = SoriService.prefs(this)
         if (name.isNotBlank()) {
             val clean = name.filter { it.isLetterOrDigit() }.take(10)
@@ -534,7 +533,7 @@ class MainActivity : Activity() {
         if (!p.getBoolean("wakeAgreed", false)) {
             AlertDialog.Builder(this)
                 .setTitle("'" + SoriService.wakeName(this) + "' 하고 부르면 대답할까요?")
-                .setMessage("이름을 들으려고 마이크가 항상 켜져 있어요.\n\n" +
+                .setMessage("coverfo 화면이 보이는 동안 이름을 들으려고 마이크가 켜져 있어요. 다른 앱으로 넘어가면 꺼져요.\n\n" +
                     "• 소리는 폰 안에서만 이름을 찾는 데 쓰이고, 서버로 보내지 않아요.\n" +
                     "• 이름이 들린 뒤의 말만 대화로 보내요. 대화는 1분마다 크레딧이 차감돼요.\n" +
                     "• 대기 중에는 알림창에 표시가 늘 보이고, 알림의 '대기 끄기'나 이 화면에서 언제든 끌 수 있어요.\n" +
@@ -609,6 +608,7 @@ class MainActivity : Activity() {
             .put("device", (p.getString("device", "") ?: "").isNotEmpty())
             .put("overlay", Settings.canDrawOverlays(this))
             .put("store", BuildConfig.STORE)
+            .put("v2", true)   /* v859 */
             .toString()
     }
 
@@ -754,6 +754,12 @@ class MainActivity : Activity() {
             waitOverlay = false
             pendingToken?.let { launchService(it) }
         }
+    }
+
+    /* v859: coverfo 화면이 안 보이면 이름 듣기를 멈춘다 (대화 중이면 그대로 · 돌아오면 onResume 에서 다시 켬) */
+    override fun onStop() {
+        super.onStop()
+        SoriService.instance?.sleepWake()
     }
 
     override fun onPause() {
@@ -977,7 +983,12 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun wakeSet(json: String) {
             val j = try { JSONObject(json) } catch (e: Exception) { JSONObject() }
-            runOnUiThread { setWake(j.optBoolean("on"), j.optString("name"), j.optString("token")) }
+            runOnUiThread {
+                /* v859: 켜고 끄기는 새 단추(v=2)만 — 예전 화면 코드가 보내는 켜기·끄기는 지금 상태를 바꾸지 않는다 */
+                val now = SoriService.prefs(this@MainActivity).getBoolean("wakeOn", false)
+                val on = if (j.optInt("v") == 2) j.optBoolean("on") else now
+                setWake(on, j.optString("name"), j.optString("token"))
+            }
         }
 
         @JavascriptInterface
