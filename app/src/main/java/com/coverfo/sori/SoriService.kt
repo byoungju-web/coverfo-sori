@@ -121,6 +121,13 @@ class SoriService : Service(), WakeListener.Callback {
     private var stt: GoogleStt? = null
     @Volatile private var gMode = false
     @Volatile private var wakeG = false          // v43 '소리야'로 깨운 대화: 첫 대답이 끝나면 폰 음성 인식으로 바꿈
+    /* v61 ⚡ 누르자마자 듣기: 화면에서 시작한 대화는 연결(서버 · Gemini)을 기다리지 않고 폰 음성 인식을 먼저 켠다.
+       · 연결 전에 한 말은 earlyText 에 두었다가 연결되면 바로 보낸다 (한 마디 들으면 연결될 때까지 듣기를 쉼 → 켜는 횟수가 늘지 않음)
+       · 폰 음성 인식이 안 되면 early 를 끄고 예전처럼 연결된 뒤 마이크로 듣는다 */
+    @Volatile private var early = false
+    @Volatile private var earlyTried = false
+    private var earlyText = ""
+    private var earlyAt = 0L                     // 누른 때 (듣기 시작까지 걸린 시간을 한 번만 보여 줌)
     private var barge: VoiceBarge? = null        // v43 🗣 말로 끊기
     @Volatile private var responding = false
     private var sttLangNow = ""
@@ -191,7 +198,54 @@ class SoriService : Service(), WakeListener.Callback {
         lastActive = System.currentTimeMillis()
         startFg()
         state("connecting", null)
+        early = !fromWake && sttGoogle(this) && GoogleStt.available(this)
+        earlyTried = early
+        earlyText = ""
+        if (early) { gMode = true; startEarly() }   /* v61 */
         Thread { connect() }.start()
+    }
+
+    /* v61 ⚡ 연결을 기다리지 않고 먼저 듣기 (메인 스레드) — '소리야' 대기가 마이크를 잡고 있으면 놓은 뒤에 켠다 */
+    private fun startEarly() {
+        val t0 = System.currentTimeMillis()
+        earlyAt = t0
+        val go = Runnable {
+            if (!running || !early || earlyAt != t0 || stt != null) return@Runnable
+            try {
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                routeOutput(am)
+            } catch (e: Exception) { }
+            if (!startGoogle()) { early = false; gMode = false }
+        }
+        val w = wake
+        if (w == null) { go.run(); return }
+        wake = null
+        Thread {
+            try { w.stop(); w.join(800) } catch (e: Exception) { }
+            main.post(go)
+        }.start()
+    }
+
+    /* v61 연결 전에 들은 말: 들고 있다가 연결되면 보낸다 */
+    private fun heardEarly(t: String) {
+        earlyText = t
+        stt?.hold(true)
+        emit(JSONObject().put("type", "sori.log").put("text", "👂 들었어요: $t · 연결되면 바로 대답해요").toString())
+        emit("{\"type\":\"input_audio_buffer.speech_stopped\"}")
+    }
+
+    /* v61 연결됨: 들고 있던 말을 보낸다 · 아직 말하는 중이면 듣던 것을 그대로 이어 듣는다 (메인 스레드) */
+    private fun linkEarly() {
+        if (!early) return
+        early = false
+        val t = earlyText
+        earlyText = ""
+        if (t.isEmpty()) return
+        sayText(t)
+        if (!running) return                       // "그만" 같은 끝내는 말이었음
+        emit("{\"type\":\"input_audio_buffer.speech_stopped\"}")
+        main.postDelayed({ if (running && !playing && !responding) stt?.hold(false) }, 6_000)   // 대답이 안 오면 다시 듣기
     }
 
     /* ── 알림 (대화 중 / 이름 기다리는 중 + 끝내기) ── */
@@ -389,22 +443,26 @@ class SoriService : Service(), WakeListener.Callback {
             /* v20 📞 연락처 찾기 · 바로 전화 · 문자 채워서 열기 도구를 받는다 */
             body.put("phone", 1)
             /* v26: 화면에서 시작한 대화는 WebRTC (최근 24시간 안에 실패했으면 WebSocket) */
-            gMode = !fromWake && sttGoogle(this) && GoogleStt.available(this)   /* v37 폰 받아쓰기면 WebSocket 으로 (마이크를 폰 음성 인식이 씀) */
+            if (!earlyTried) gMode = !fromWake && sttGoogle(this) && GoogleStt.available(this)   /* v37 폰 받아쓰기면 WebSocket 으로 (마이크를 폰 음성 인식이 씀) */
             wakeG = fromWake && sttGoogle(this) && GoogleStt.available(this)   /* v43 깨울 때 들은 말은 예전 방식으로 보내고, 첫 대답 뒤 폰 음성 인식으로 */
             responding = false
             /* v60 🟦 서버 설정(SORI_ENGINE)이 Gemini 면 Gemini Live 로 — 준비가 실패하면 서버가 대신 OpenAI 키를 줘서 아래 예전 방식(WebSocket)으로 */
             var pre: Pair<Int, JSONObject?>? = null
-            val eng = try { post("{\"op\":\"engine\"}").second?.optString("engine") ?: "" } catch (e: Exception) { "" }
+            /* v61 지난번에 Gemini 로 연결됐으면 다시 묻지 않고 바로 (서버를 한 번 덜 다녀옴). 그사이 서버 설정이 바뀌었으면 서버가 OpenAI 키를 줘서 아래로 이어지고, 다음부터 다시 묻는다 */
+            val eng = if (p.getString("engLast", "") == "gemini") "gemini"
+                else try { post("{\"op\":\"engine\"}").second?.optString("engine") ?: "" } catch (e: Exception) { "" }
             if (eng == "gemini") {
                 val gr = post(JSONObject(body.toString()).put("gem", 1).toString())
                 val gj = gr.second
                 if (gr.first == 200 && gj != null && gj.optString("engine") == "gemini" && gj.optString("token").isNotEmpty()) {
                     cost = gj.optInt("cost", 1)
+                    p.edit().putString("engLast", "gemini").apply()   /* v61 */
                     if (!running) return
                     startGem(gj)
                     return
                 }
                 pre = gr
+                p.edit().remove("engLast").apply()   /* v61 */
                 val ge = gj?.optString("gem_error") ?: ""
                 if (ge.isNotEmpty()) emit(JSONObject().put("type", "sori.log").put("text", "⚠️ Gemini 연결 실패 → OpenAI 로 연결해요 · " + ge.take(200)).toString())
             }
@@ -468,7 +526,7 @@ class SoriService : Service(), WakeListener.Callback {
                     if (!running || began) return@post
                     began = true
                     if (g) {
-                        if (startGoogle()) emit(JSONObject().put("type", "sori.log").put("text", "🎙 받아쓰기: 폰 음성 인식(구글 · $sttLangNow)").toString())
+                        if (stt != null || startGoogle()) emit(JSONObject().put("type", "sori.log").put("text", "🎙 받아쓰기: 폰 음성 인식(구글 · $sttLangNow)").toString())
                         else { shutdown("폰 음성 인식을 시작하지 못했어요", "stt", false); return@post }
                     }
                     state("live", null)
@@ -476,6 +534,7 @@ class SoriService : Service(), WakeListener.Callback {
                     lastActive = System.currentTimeMillis()
                     main.postDelayed(tick, 60_000)
                     main.postDelayed(idle, 1_000)
+                    linkEarly()   /* v61 */
                 }
             }
             override fun onRtcMessage(text: String) { handleEvent(text) }
@@ -585,6 +644,7 @@ class SoriService : Service(), WakeListener.Callback {
                 lastActive = System.currentTimeMillis()
                 main.postDelayed(tick, 60_000)
                 main.postDelayed(idle, 1_000)
+                linkEarly()   /* v61 */
             }
         }
 
@@ -1164,7 +1224,7 @@ class SoriService : Service(), WakeListener.Callback {
         at.play()
 
         /* v37: 내 말은 폰 음성 인식으로 (안 되면 예전처럼 마이크 소리를 그대로 보낸다) */
-        if (gMode && startGoogle()) {
+        if (gMode && (stt != null || startGoogle())) {   /* v61 먼저 켜 둔 듣기가 있으면 그대로 이어 씀 */
             emit(JSONObject().put("type", "sori.log").put("text", "🎙 받아쓰기: 폰 음성 인식(구글 · $sttLangNow)").toString())
         } else {
             gMode = false
@@ -1192,6 +1252,16 @@ class SoriService : Service(), WakeListener.Callback {
             val sttLang = (prefs(this).getString("ctxStt", "") ?: "").ifBlank { java.util.Locale.getDefault().toLanguageTag() }
             sttLangNow = GoogleStt.langTag(sttLang)
             val g = GoogleStt(this, sttLangNow, object : GoogleStt.Cb {
+                /* v61 연결 전: 폰이 정말 듣기 시작했을 때 화면에 '말씀하세요' */
+                override fun onReady() {
+                    if (!running || !early) return
+                    if (earlyAt > 0L) {
+                        val s = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - earlyAt) / 1000.0)
+                        earlyAt = 0L
+                        emit(JSONObject().put("type", "sori.log").put("text", "⏱ 듣기 시작 ${s}초").toString())
+                    }
+                    emit("{\"type\":\"sori.listen\",\"on\":true}")
+                }
                 override fun onBegin() {
                     lastActive = System.currentTimeMillis()
                     emit("{\"type\":\"input_audio_buffer.speech_started\"}")
@@ -1199,6 +1269,7 @@ class SoriService : Service(), WakeListener.Callback {
                 override fun onText(text: String) {
                     if (!running) return
                     lastActive = System.currentTimeMillis()
+                    if (early) { heardEarly(text); return }   /* v61 */
                     /* v40 💤 대기 중이면 이름이나 시키는 말일 때만 */
                     if (dozing) {
                         val t = wakeCut(text)
@@ -1225,6 +1296,7 @@ class SoriService : Service(), WakeListener.Callback {
                     main.post {
                         if (!running || !gMode) return@post
                         stt?.stop(); stt = null; gMode = false
+                        if (early) { early = false; state("connecting", null); return@post }   /* v61 연결 전 → 연결되면 예전 방식(마이크)으로 */
                         /* v52 한 번에 연결(받기만)일 때는 마이크 소리를 보낼 길이 없어 끝낸다 */
                         if (rtc != null && ws == null) { shutdown("폰 음성 인식을 쓸 수 없어요 · 다시 시작해 주세요", why, false); return@post }
                         emit(JSONObject().put("type", "sori.log").put("text", "ℹ️ 폰 음성 인식을 쓸 수 없어 예전 방식으로 들어요").toString())
@@ -1522,6 +1594,7 @@ class SoriService : Service(), WakeListener.Callback {
             rtc?.close()
             rtc = null
             stt?.stop(); stt = null; gMode = false; responding = false   /* v37 */
+            early = false; earlyText = ""   /* v61 */
             barge?.stop(); barge = null; wakeG = false   /* v43 */
             dozing = false   /* v40 */
             try { rec?.stop() } catch (e: Exception) { }

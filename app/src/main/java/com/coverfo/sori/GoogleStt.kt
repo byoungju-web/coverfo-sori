@@ -19,6 +19,7 @@ import android.speech.SpeechRecognizer
 class GoogleStt(private val ctx: Context, private val lang: String, private val cb: Cb) : RecognitionListener {
 
     interface Cb {
+        fun onReady() {}              // v61 폰이 듣기 시작함 (이제 말해도 됨)
         fun onBegin()                 // 말하기 시작
         fun onText(text: String)      // 한 마디 받아쓰기 끝
         fun onFatal(why: String)      // 이 폰에서는 쓸 수 없음 → 예전 방식으로
@@ -183,7 +184,7 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
     }
 
     override fun onBeginningOfSpeech() { if (on && !held) cb.onBegin() }
-    override fun onReadyForSpeech(params: Bundle?) { BeepMute.release(700) }   /* v41 시작 틱이 지나간 뒤 되돌림 · v44 0.4→0.7초 (늦게 울리는 폰) */
+    override fun onReadyForSpeech(params: Bundle?) { BeepMute.release(700); if (on && !held) cb.onReady() }   /* v41 시작 틱이 지나간 뒤 되돌림 · v44 0.4→0.7초 (늦게 울리는 폰) */
     override fun onRmsChanged(rmsdB: Float) { }
     override fun onBufferReceived(buffer: ByteArray?) { }
     override fun onEndOfSpeech() { BeepMute.mute(ctx, 2500) }   /* v41 🔇 말이 끝날 때 '틱' 소리 끄기 (결과가 오면 되돌림) */
