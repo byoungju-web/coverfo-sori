@@ -264,12 +264,18 @@ class MainActivity : Activity() {
             /* 웹의 🎙 음성 입력(마이크) */
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
-                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        request.grant(request.resources)
-                    } else {
-                        webPermission = request
-                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
-                    }
+                    /* v63 미국에서는 마이크 동의를 먼저 (UsMic) */
+                    if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                        !UsMic.pass(this@MainActivity, { request.deny() }, { usMicDone(); webMic(request) })) return@runOnUiThread
+                    webMic(request)
+                }
+            }
+            private fun webMic(request: PermissionRequest) {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(request.resources)
+                } else {
+                    webPermission = request
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
                 }
             }
 
@@ -433,6 +439,8 @@ class MainActivity : Activity() {
 
     /* ── 소리 시작: 마이크 권한 → (처음 한 번) 다른 앱 위에 표시 권한 안내 → 서비스 ── */
     fun startSori(token: String) {
+        /* v63 미국에서는 마이크 동의를 먼저 (UsMic) — 다른 나라는 바로 아래로 */
+        if (!UsMic.pass(this, { emit("{\"type\":\"sori.state\",\"state\":\"ended\",\"msg\":\"마이크 사용에 동의해야 말로 대화할 수 있어요\"}") }, { usMicDone(); startSori(token) })) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingToken = token
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
@@ -477,6 +485,9 @@ class MainActivity : Activity() {
         launchService(token)
     }
 
+    /* v63 동의한 것을 화면에 알린다 → cf-consent.js 가 로그인한 계정에 기록 */
+    private fun usMicDone() { js("window.cfConsent&&window.cfConsent.appMic&&window.cfConsent.appMic()") }
+
     private fun launchService(token: String) {
         pendingToken = null
         val i = Intent(this, SoriService::class.java).putExtra("token", token)
@@ -517,6 +528,7 @@ class MainActivity : Activity() {
             wakeEmitState()
             return
         }
+        if (!UsMic.pass(this, { emit("{\"type\":\"sori.wake\",\"state\":\"error\",\"msg\":\"마이크 사용에 동의해야 이름을 듣고 대답할 수 있어요\"}") }, { usMicDone(); setWake(true, name, token) })) return   /* v63 */
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingWake = Pair(name, token)
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_WAKE)
@@ -742,7 +754,7 @@ class MainActivity : Activity() {
         if (travelIn) { SoriService.instance?.showBubble(true); showTravelBubble() } else { SoriService.instance?.hideBubble(); hideTravelBubble() }   /* v33 🏨 · v34 */
         retireWake()
         /* 이름 대기를 켜 두었는데 서비스가 없으면(폰을 껐다 켰거나 앱이 정리됐을 때) 화면이 보일 때 다시 켠다 */
-        if (SoriService.prefs(this).getBoolean("wakeOn", false) && SoriService.instance == null &&
+        if (SoriService.prefs(this).getBoolean("wakeOn", false) && SoriService.instance == null && !UsMic.need(this) &&   /* v63 동의 전에는 저절로 켜지 않음 */
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             startWakeService()
         } else {
@@ -780,6 +792,7 @@ class MainActivity : Activity() {
 
     private fun startMic2() {
         runOnUiThread {
+            if (!UsMic.pass(this, { micState("error", "마이크 사용에 동의해야 들을 수 있어요") }, { usMicDone(); startMic2() })) return@runOnUiThread   /* v63 */
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC2)   /* 처음 한 번만 (허용하면 안드로이드가 기억) */
                 return@runOnUiThread
@@ -993,6 +1006,26 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun wakeState(): String = wakeStateJson()
+
+        /* v63 🇺🇸 미국 마이크 동의 (UsMic): 화면이 나라를 알려 줌 · 상태 보기 · 묻기 · 철회 */
+        @JavascriptInterface
+        fun usMicCountry(cc: String) { UsMic.tell(this@MainActivity, cc) }
+
+        @JavascriptInterface
+        fun usMic(): String = UsMic.state(this@MainActivity)
+
+        @JavascriptInterface
+        fun usMicAsk() { runOnUiThread { UsMic.pass(this@MainActivity, { }, { usMicDone() }) } }
+
+        @JavascriptInterface
+        fun usMicOff() {
+            UsMic.clear(this@MainActivity)
+            runOnUiThread {
+                micOnce?.cancel(); micOnce = null
+                if (SoriService.instance?.running == true) SoriService.instance?.shutdown("마이크 동의를 철회해서 대화를 마쳤어요", null, false)
+                if (SoriService.prefs(this@MainActivity).getBoolean("wakeOn", false)) setWake(false, "", "")
+            }
+        }
 
         /* 시험: 켜면 이름을 불러도 대화를 시작하지 않고, 들린 말을 화면에 보여 준다 */
         @JavascriptInterface

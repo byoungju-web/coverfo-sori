@@ -321,6 +321,7 @@ class SoriService : Service(), WakeListener.Callback {
 
     private fun startWake() {
         if (!wakeOn || running || wake?.running == true) return
+        if (UsMic.need(this)) { endWake(); return }   /* v63 미국: 마이크 동의 전에는 듣지 않음 */
         if (MainActivity.current?.resumed != true) { endWake(); return }   /* v859 coverfo 화면이 보일 때만 */
         val w = WakeListener(this, this)
         w.names = listOf(wakeName(this)) + wakeAlts(this)
