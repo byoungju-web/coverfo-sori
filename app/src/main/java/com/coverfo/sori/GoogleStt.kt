@@ -94,12 +94,14 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
         on = false
         listening = false
         main.removeCallbacks(go)
+        main.removeCallbacks(fire)
         main.removeCallbacks(again)
         main.removeCallbacks(pauseNote)
+        BeepMute.mute(ctx, 2500)   /* v64 🔇 소리를 닫을 때 나는 틱 — 끊기 전에 먼저 끔 (전에는 끄지 않았음) */
         try { sr?.cancel() } catch (e: Exception) { }
         try { sr?.destroy() } catch (e: Exception) { }
         sr = null
-        BeepMute.release(300)   /* v41 */
+        BeepMute.release(1200)   /* v41 · v64 0.3→1.2초 */
     }
 
     /** true: 잠깐 멈춤(소리가 말하는 중) · false: 다시 듣기 */
@@ -108,13 +110,14 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
         held = h
         if (h) {
             main.removeCallbacks(go)
+            main.removeCallbacks(fire)
             main.removeCallbacks(again)
             main.removeCallbacks(pauseNote)
             if (listening) {
                 listening = false
-                BeepMute.mute(ctx, 800)   /* v41 멈출 때 나는 틱 소리도 */
+                BeepMute.mute(ctx, 2000)   /* v41 멈출 때 나는 틱 소리도 */
                 try { sr?.cancel() } catch (e: Exception) { }
-                BeepMute.release(400)
+                BeepMute.release(1000)
             }
         } else { unpause(); next(350) }   /* v44 대답이 끝나면 한 번 켜기 */
     }
@@ -142,11 +145,22 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
-        BeepMute.mute(ctx, 2500)   /* v41 🔇 듣기 시작 '틱' 소리 끄기 (준비되면 곧 되돌림) */
+        BeepMute.mute(ctx, 3000)   /* v41 🔇 듣기 시작 '틱' 소리 끄기 (준비되면 곧 되돌림) */
+        listening = true
+        ask = Pair(s, i)
+        main.removeCallbacks(fire)
+        main.postDelayed(fire, 60)   /* v64 소리가 꺼진 뒤에 켜기 (0.06초) */
+    }
+
+    private var ask: Pair<SpeechRecognizer, Intent>? = null
+    private val fire = Runnable {
+        val a = ask
+        ask = null
+        if (a == null || !on || held || !listening) return@Runnable
         try {
-            s.startListening(i)
-            listening = true
+            a.first.startListening(a.second)
         } catch (e: Exception) {
+            listening = false
             BeepMute.release(0)
             fail("start")
         }
@@ -161,7 +175,7 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
 
     override fun onResults(results: Bundle?) {
         listening = false
-        BeepMute.release(350)   /* v41 */
+        BeepMute.release(900)   /* v41 · v64 0.35→0.9초 */
         errs = 0
         gotAny = true
         val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
@@ -172,7 +186,7 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
 
     override fun onError(error: Int) {
         listening = false
-        BeepMute.release(350)   /* v41 */
+        BeepMute.release(900)   /* v41 · v64 0.35→0.9초 */
         if (!on || held) return                       // 멈추는 중에 오는 오류는 무시
         when (error) {
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> { errs = 0; next(250) }   // v54 말이 없었어도 계속 다시 듣기 (30초 동안 말이 없으면 소리가 대화를 끔)
@@ -184,7 +198,7 @@ class GoogleStt(private val ctx: Context, private val lang: String, private val 
     }
 
     override fun onBeginningOfSpeech() { if (on && !held) cb.onBegin() }
-    override fun onReadyForSpeech(params: Bundle?) { BeepMute.release(700); if (on && !held) cb.onReady() }   /* v41 시작 틱이 지나간 뒤 되돌림 · v44 0.4→0.7초 (늦게 울리는 폰) */
+    override fun onReadyForSpeech(params: Bundle?) { BeepMute.release(1100); if (on && !held) cb.onReady() }   /* v41 시작 틱이 지나간 뒤 되돌림 · v44 0.4→0.7초 (늦게 울리는 폰) · v64 →1.1초 */
     override fun onRmsChanged(rmsdB: Float) { }
     override fun onBufferReceived(buffer: ByteArray?) { }
     override fun onEndOfSpeech() { BeepMute.mute(ctx, 2500) }   /* v41 🔇 말이 끝날 때 '틱' 소리 끄기 (결과가 오면 되돌림) */

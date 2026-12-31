@@ -187,6 +187,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         current = this
+        BeepMute.recover(this)   /* v64 */
 
         val root = FrameLayout(this)
         web = WebView(this)

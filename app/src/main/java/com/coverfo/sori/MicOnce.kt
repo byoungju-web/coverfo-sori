@@ -30,7 +30,7 @@ class MicOnce(private val ctx: Context, private val lang: String, private val cb
     fun start() {
         if (!GoogleStt.available(ctx)) { done = true; cb.onState("error", "이 폰에서는 음성 인식을 쓸 수 없어요"); return }
         try {
-            BeepMute.mute(ctx, 1800)                      // 듣기 켤 때 틱
+            BeepMute.mute(ctx, 3000)                      // 듣기 켤 때 틱
             sr = SpeechRecognizer.createSpeechRecognizer(ctx).also { it.setRecognitionListener(this) }
             val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -50,17 +50,18 @@ class MicOnce(private val ctx: Context, private val lang: String, private val cb
     fun cancel() {
         if (done) return
         done = true
-        BeepMute.release(300)
+        BeepMute.mute(ctx, 2500)                          // v64 끊기 전에 먼저 끔
         try { sr?.cancel() } catch (e: Exception) { }
         try { sr?.destroy() } catch (e: Exception) { }
         sr = null
+        BeepMute.release(1200)
         cb.onState("end", "")
     }
 
     private fun finish(text: String, err: String) {
         if (done) return
         done = true
-        BeepMute.release(500)
+        BeepMute.mute(ctx, 1200)                          // v64
         try { sr?.destroy() } catch (e: Exception) { }
         sr = null
         val t = text.trim()
@@ -70,11 +71,11 @@ class MicOnce(private val ctx: Context, private val lang: String, private val cb
     private fun first(b: Bundle?): String =
         b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
 
-    override fun onReadyForSpeech(params: Bundle?) { BeepMute.release(400) }   // 시작 틱이 지나간 뒤 소리 되돌림
+    override fun onReadyForSpeech(params: Bundle?) { BeepMute.release(1100) }   // 시작 틱이 지나간 뒤 소리 되돌림
     override fun onBeginningOfSpeech() {}
     override fun onRmsChanged(rmsdB: Float) {}
     override fun onBufferReceived(buffer: ByteArray?) {}
-    override fun onEndOfSpeech() { BeepMute.mute(ctx, 1500) }                 // 끝날 때 틱
+    override fun onEndOfSpeech() { BeepMute.mute(ctx, 2500) }                 // 끝날 때 틱
     override fun onPartialResults(partialResults: Bundle?) {
         val t = first(partialResults)
         if (t.isNotEmpty() && !done) { best = t; cb.onState("part", t) }

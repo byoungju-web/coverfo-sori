@@ -12,6 +12,8 @@ import android.os.Looper
  * · 소리(대답 목소리)는 통화용 소리(USAGE_VOICE_COMMUNICATION)라 이 음소거와 상관없이 들린다.
  * · 이용자가 원래 꺼 둔 소리는 건드리지 않는다 (우리가 끈 것만 다시 켬). 끈 채로 남지 않게 최대 4초 뒤에는 꼭 되돌린다.
  * · 모든 호출은 메인 스레드에서 처리.
+ * v64: 메인 스레드에서 부르면 그 자리에서 바로 끈다 (전에는 줄을 서서 듣기 시작보다 늦게 꺼질 수 있었음).
+ *      최대 4초는 마지막으로 끈 때부터 센다. 끈 채로 앱이 꺼졌으면 다음에 열 때 되돌린다(recover).
  */
 object BeepMute {
     private val STREAMS = intArrayOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_SYSTEM)
@@ -19,15 +21,39 @@ object BeepMute {
     private val main = Handler(Looper.getMainLooper())
     private val mine = HashSet<Int>()
     private var am: AudioManager? = null
-    private var mutedAt = 0L
+    private var app: Context? = null
     private val undo = Runnable { restoreNow() }
+
+    /** 메인 스레드면 바로, 아니면 메인 스레드로 넘겨서 */
+    private fun now(f: () -> Unit) { if (Looper.myLooper() == Looper.getMainLooper()) f() else main.post { f() } }
+
+    private fun save(c: Context) {
+        app = c
+        try { c.getSharedPreferences("sori", Context.MODE_PRIVATE).edit().putString("beepMine", mine.joinToString(",")).apply() } catch (e: Exception) { }
+    }
+
+    /** 앱을 열 때 한 번: 지난번에 끈 채로 꺼졌으면 되돌림 */
+    fun recover(ctx: Context) {
+        now {
+            try {
+                val c = ctx.applicationContext
+                val left = c.getSharedPreferences("sori", Context.MODE_PRIVATE).getString("beepMine", "") ?: ""
+                if (mine.isEmpty() && left.isNotEmpty()) {
+                    am = am ?: (c.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                    left.split(",").mapNotNull { it.toIntOrNull() }.forEach { mine.add(it) }
+                    app = c
+                    restoreNow()
+                }
+            } catch (e: Exception) { }
+        }
+    }
 
     /** 지금 끄고, holdMs 뒤에 저절로 되돌림 (그 사이 release 를 부르면 더 일찍) */
     fun mute(ctx: Context, holdMs: Long) {
-        main.post {
+        now {
             try {
                 val a = am ?: (ctx.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager).also { am = it }
-                if (mine.isEmpty()) mutedAt = System.currentTimeMillis()
+                val before = mine.size
                 for (s in STREAMS) {
                     if (mine.contains(s)) continue
                     try {
@@ -36,17 +62,17 @@ object BeepMute {
                         mine.add(s)
                     } catch (e: Exception) { }                    // 방해 금지 모드 등에서 못 바꾸는 소리는 건너뜀
                 }
-                val left = MAX_MS - (System.currentTimeMillis() - mutedAt)
+                if (mine.size != before) save(ctx.applicationContext)
                 main.removeCallbacks(undo)
-                main.postDelayed(undo, maxOf(0L, minOf(holdMs.coerceIn(100L, MAX_MS), left)))
+                main.postDelayed(undo, holdMs.coerceIn(100L, MAX_MS))
             } catch (e: Exception) { }
         }
     }
 
     /** afterMs 뒤에 되돌림 (0 이면 바로) */
     fun release(afterMs: Long) {
-        main.post {
-            if (mine.isEmpty()) return@post
+        now {
+            if (mine.isEmpty()) return@now
             main.removeCallbacks(undo)
             if (afterMs <= 0) restoreNow() else main.postDelayed(undo, afterMs.coerceAtMost(MAX_MS))
         }
@@ -57,5 +83,6 @@ object BeepMute {
         val a = am ?: return
         for (s in mine) { try { a.adjustStreamVolume(s, AudioManager.ADJUST_UNMUTE, 0) } catch (e: Exception) { } }
         mine.clear()
+        app?.let { save(it) }
     }
 }
