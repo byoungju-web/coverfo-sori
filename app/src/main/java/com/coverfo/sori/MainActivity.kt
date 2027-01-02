@@ -277,11 +277,7 @@ class MainActivity : Activity() {
                 if (BuildConfig.STORE) view.evaluateJavascript(StoreGuard.JS, null)
                 if (onCoverfo()) view.evaluateJavascript(MAIL_LOGIN_JS, null)   /* v66 */
                 if (Gplay.ON && onCoverfo() && !url.startsWith(StoreGuard.PAY)) Gplay.checkLeft(this@MainActivity)   /* v65 결제는 됐는데 충전 안 된 것 마무리 */
-                pendingLogin?.let { p ->
-                    pendingLogin = null
-                    /* 로그인 스크립트(supabase)가 준비될 시간을 조금 준다 */
-                    web.postDelayed({ js("window.cfAppSession&&window.cfAppSession($p)") }, 1200)
-                }
+                if (pendingLogin != null) giveLogin(0)   /* v67 */
                 /* v48 🎙 크롬에서 온 🎙: 홈이 뜨면 듣기 시작 · 들은 말이 기다리고 있으면 넘기기 */
                 if (onCoverfo()) {
                     if (pendingMic2) { pendingMic2 = false; web.postDelayed({ startMic2() }, 700) }
@@ -869,12 +865,32 @@ class MainActivity : Activity() {
                 q.getQueryParameter("access_token")?.let { j.put("at", it) }
                 q.getQueryParameter("refresh_token")?.let { j.put("rt", it) }
                 val er = q.getQueryParameter("error_description") ?: q.getQueryParameter("error")
-                if (er != null && j.length() == 0) { runOnUiThread { try { android.widget.Toast.makeText(this, "Google 로그인을 마치지 못했어요: $er", android.widget.Toast.LENGTH_LONG).show() } catch (e: Exception) { } } }
+                if (er != null && j.length() == 0) { runOnUiThread { try { android.widget.Toast.makeText(this, "로그인을 마치지 못했어요: $er", android.widget.Toast.LENGTH_LONG).show() } catch (e: Exception) { } } }
             }
         } catch (e: Exception) { }
         if (j.length() == 0) return true
         pendingLogin = j.toString()
         return true
+    }
+
+    /* v67 로그인 값을 홈 화면에 넘긴다. 받는 함수(cfAppSession)는 홈에만 있으므로 다른 화면(충전 등)이면 홈을 열고, 화면이 준비될 때까지 기다린다.
+       전에는 홈이 아니거나 준비가 늦으면 값을 버리고 아무 말도 하지 않아, 로그인했는데 안 된 것처럼 보였음 */
+    private var loginRun = 0
+    private var loginHome = ""   /* 이 로그인 값 때문에 홈을 이미 열었는지 (한 번만) */
+    private fun giveLogin(n: Int, run: Int = ++loginRun) {
+        if (run != loginRun) return
+        val p = pendingLogin ?: return
+        val path = try { Uri.parse(web.url ?: "").path ?: "" } catch (e: Exception) { "" }
+        if (n == 0 && !(onCoverfo() && (path.isEmpty() || path == "/")) && loginHome != p) { loginHome = p; web.loadUrl(HOME); return }   /* 다 불러오면 onPageFinished 가 다시 부른다 */
+        web.evaluateJavascript("(typeof window.cfAppSession==='function'&&window.__cfSbClient)?(window.cfAppSession($p),'ok'):'no'") { v ->
+            if (run != loginRun || pendingLogin == null) return@evaluateJavascript
+            if (v?.contains("ok") == true) pendingLogin = null
+            else if (n < 40) web.postDelayed({ giveLogin(n + 1, run) }, 500)
+            else {
+                pendingLogin = null
+                try { android.widget.Toast.makeText(this, "로그인을 마치지 못했어요. 인터넷을 확인하고 다시 해 주세요", android.widget.Toast.LENGTH_LONG).show() } catch (e: Exception) { }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -888,8 +904,7 @@ class MainActivity : Activity() {
             return
         }
         if (takeLogin(intent)) {
-            /* 앱이 이미 열려 있으면 바로 넣는다 */
-            pendingLogin?.let { p -> pendingLogin = null; js("window.cfAppSession&&window.cfAppSession($p)") }
+            if (pendingLogin != null) giveLogin(0)   /* v67 앱이 이미 열려 있으면 바로 */
             return
         }
         /* v33 Hotels.com 화면에서 아이콘을 누르면 coverfo 로 돌아와 소리 대화 창 */
