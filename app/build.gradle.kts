@@ -76,6 +76,8 @@ dependencies {
     /* v49 APK판(full)만 — 구글 플레이판(store)은 '이름 부르면 시작'을 빼서 이 엔진을 넣지 않는다 (src/store/.../WakeWord.kt 는 빈 껍데기) */
     "fullImplementation"("net.java.dev.jna:jna:5.18.1@aar")
     "fullImplementation"("com.alphacephei:vosk-android:0.3.75@aar")
+    /* v65 🛒 구글 플레이판(store)만: 구글 플레이 결제 (Play Billing 8 — 2027-08-31 까지 새 업데이트에 쓸 수 있는 버전) */
+    "storeImplementation"("com.android.billingclient:billing:8.0.0")
     /* v26 🎙 WebRTC (coverfo 웹과 같은 연결 · 브라우저와 같은 마이크 처리) — Google WebRTC 를 그대로 묶어 배포하는 Stream 판 (Apache 2.0 · 패키지 org.webrtc) */
     implementation("io.getstream:stream-webrtc-android:1.3.9")
 }

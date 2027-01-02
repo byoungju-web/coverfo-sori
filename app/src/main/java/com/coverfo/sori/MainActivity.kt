@@ -20,6 +20,7 @@ import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -29,6 +30,7 @@ import com.kakao.sdk.navi.NaviClient
 import com.kakao.sdk.navi.model.CoordType
 import com.kakao.sdk.navi.model.Location
 import com.kakao.sdk.navi.model.NaviOption
+import java.io.ByteArrayInputStream
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -218,8 +220,18 @@ class MainActivity : Activity() {
         web.addJavascriptInterface(Bridge(), "CoverfoApp")
 
         web.webViewClient = object : WebViewClient() {
+            /* v65 🛒 플레이판에서는 토스 결제창을 불러오지 않는다 (앱 안 결제는 구글 결제만) */
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (StoreGuard.otherPay(request.url)) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                else super.shouldInterceptRequest(view, request)
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (!request.isForMainFrame) return false
+                if (!request.isForMainFrame) {
+                    /* v65 화면 안 화면(iframe)에서 충전으로 가도 구글 결제 화면으로 */
+                    val g = StoreGuard.pay(request.url.toString()) ?: return false
+                    view.post { view.loadUrl(g) }
+                    return true
+                }
                 return handleUrl(request.url.toString())
             }
 
@@ -229,6 +241,7 @@ class MainActivity : Activity() {
                 /* v30 🏨 뒤로가기 등으로 coverfo 화면에 돌아오면 Hotels.com 안 보기 끝 */
                 if (tw == null) try { val h = (Uri.parse(url ?: "").host ?: "").lowercase(); curHost = h; if (h == "coverfo.com" || h.endsWith(".coverfo.com")) { if (travelIn) { SoriService.instance?.hideBubble(); hideTravelBubble() }; travelIn = false; hop = false } } catch (e: Exception) { }
                 if (!BuildConfig.STORE) return
+                StoreGuard.pay(url)?.let { g -> view.evaluateJavascript("location.replace('$g')", null); return }   /* v65 */
                 if (StoreGuard.blocked(url)) {
                     storeBlocked()
                     view.post { if (view.canGoBack()) view.goBack() else view.loadUrl(HOME) }
@@ -249,6 +262,7 @@ class MainActivity : Activity() {
                 } catch (e: Exception) { }
                 /* v27 🛒 구글 플레이판: 충전·앱 내려받기·사람끼리 채팅을 화면에서 뺀다 (APK판은 그대로) */
                 if (BuildConfig.STORE) view.evaluateJavascript(StoreGuard.JS, null)
+                if (Gplay.ON && onCoverfo() && !url.startsWith(StoreGuard.PAY)) Gplay.checkLeft(this@MainActivity)   /* v65 결제는 됐는데 충전 안 된 것 마무리 */
                 pendingLogin?.let { p ->
                     pendingLogin = null
                     /* 로그인 스크립트(supabase)가 준비될 시간을 조금 준다 */
@@ -324,6 +338,7 @@ class MainActivity : Activity() {
     }
 
     fun handleUrl(u: String): Boolean {
+        StoreGuard.pay(u)?.let { g -> runOnUiThread { web.loadUrl(g) }; return true }   /* v65 🛒 충전 → 구글 결제 화면 */
         if (StoreGuard.blocked(u)) { storeBlocked(); return true }
         val uri = Uri.parse(u)
         val scheme = (uri.scheme ?: "").lowercase()
@@ -1193,6 +1208,19 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             false
         }
+
+        /* ── v65 🛒 구글 플레이 결제 (플레이판만 · coverfo.com/gplay/ 화면이 부름) ── */
+        @JavascriptInterface
+        fun gplayReady(): Boolean = Gplay.ON
+
+        @JavascriptInterface
+        fun gplayProducts(once: String, subs: String) { if (onCoverfo()) Gplay.products(this@MainActivity, once, subs) }
+
+        @JavascriptInterface
+        fun gplayBuy(id: String, kind: String, acct: String) { if (onCoverfo()) Gplay.buy(this@MainActivity, id, kind, acct) }
+
+        @JavascriptInterface
+        fun gplayRestore(asked: Boolean) { if (onCoverfo()) Gplay.restore(this@MainActivity, asked) }
 
         @JavascriptInterface
         fun version(): String = try {
