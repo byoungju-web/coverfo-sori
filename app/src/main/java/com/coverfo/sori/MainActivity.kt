@@ -65,6 +65,19 @@ class MainActivity : Activity() {
         /* Google 로그인이 끝나면 돌아올 곳 — v59: 앱 주소로 바로 (Supabase Redirect URLs 에 coverfosori://login 등록 필요)
            전에는 coverfo.com/app-login.html 을 거쳐 앱으로 넘겼는데, 그 페이지에서 "로그인을 마쳤어요" 가 뜬 채 멈추고 단추를 눌러야 했음 (이용자 폰) */
         private const val APP_LOGIN = "coverfosori://login"
+        /* v66 메일 로그인 링크는 크롬에서 열려 크롬만 로그인되고 앱은 그대로였음 → 앱에서 보낸 링크는 coverfo.com/app-login.html 을 거쳐 앱으로 돌아오게
+           (Supabase Redirect URLs 에 https://coverfo.com/app-login.html 등록 필요). 웹 화면 파일은 바꾸지 않고 앱이 보낼 때 돌아올 곳만 바꾼다 */
+        private const val MAIL_LOGIN_JS = """(function(){
+  if(window.__cfMailBack) return; window.__cfMailBack=1;
+  var n=0;(function go(){
+    var a=window.__cfSbClient&&window.__cfSbClient.auth, f=a&&a.signInWithOtp;
+    if(typeof f!=='function'){ if(++n<40) setTimeout(go,250); return; }
+    a.signInWithOtp=function(o){
+      o=Object.assign({},o||{}); o.options=Object.assign({},o.options||{},{emailRedirectTo:'https://coverfo.com/app-login.html'});
+      return f.call(a,o);
+    };
+  })();
+})();"""
         /* 이 앱 안(웹뷰)에서 그대로 여는 곳: coverfo 와 로그인(카카오·네이버·애플·수파베이스) */
         private val INSIDE = listOf("coverfo.com", "podotalk.kr", "supabase.co", "kauth.kakao.com", "accounts.kakao.com",
             "logins.daum.net", "nid.naver.com", "appleid.apple.com", "accounts.google.com")
@@ -262,6 +275,7 @@ class MainActivity : Activity() {
                 } catch (e: Exception) { }
                 /* v27 🛒 구글 플레이판: 충전·앱 내려받기·사람끼리 채팅을 화면에서 뺀다 (APK판은 그대로) */
                 if (BuildConfig.STORE) view.evaluateJavascript(StoreGuard.JS, null)
+                if (onCoverfo()) view.evaluateJavascript(MAIL_LOGIN_JS, null)   /* v66 */
                 if (Gplay.ON && onCoverfo() && !url.startsWith(StoreGuard.PAY)) Gplay.checkLeft(this@MainActivity)   /* v65 결제는 됐는데 충전 안 된 것 마무리 */
                 pendingLogin?.let { p ->
                     pendingLogin = null
